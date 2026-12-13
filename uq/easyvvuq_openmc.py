@@ -188,6 +188,7 @@ if parent_dir not in sys.path:
 
 # ── Local imports ─────────────────────────────────────────────────────────────
 from util.Encoder import AdvancedYAMLEncoder
+from util.provenance import campaign_uid, save_campaign_provenance
 from util.seeding import SEED_COLUMNS, draw_master_seed
 from util.utils import (
     add_timestamp_to_filename,
@@ -560,9 +561,10 @@ def _flatten_column(col):
     return '_'.join(parts) if parts else str(col[0])
 
 
-def save_run_table(campaign, timestamp):
+def save_run_table(campaign):
     """
-    Save one row per run (run id, sampled inputs, seeds, QoIs) as CSV.
+    Save one row per run (run id, sampled inputs, seeds, QoIs) as
+    ``<campaign_dir>/campaign_runs_<campaign_uid>.csv``.
 
     Returns the file path, or None when the collation result is unavailable.
     """
@@ -573,7 +575,8 @@ def save_run_table(campaign, timestamp):
         return None
     df = df.copy()
     df.columns = [_flatten_column(c) for c in df.columns]
-    path = f"campaign_runs_openmc_uq_{timestamp}.csv"
+    path = os.path.join(campaign.campaign_dir,
+                        f"campaign_runs_{campaign_uid(campaign)}.csv")
     df.to_csv(path, index=False)
     logger.info("Per-run table (inputs, seeds, QoIs) saved to: %s", path)
     return path
@@ -870,29 +873,62 @@ def perform_uq_openmc(config_file=None, fixed_params=None, uq_params=None,
         uq_params=uq_params,
         exec_params=exec_params,
     )
-
-    # ── Execute ──────────────────────────────────────────────────────────────────────────────
-    campaign = run_uq_campaign(campaign, exec_params=exec_params)
-    campaign.campaign_db.dump()
-    save_run_table(campaign, timestamp)
-
-    # ── Analyse ─────────────────────────────────────────────────────────────────────────────
-    results = analyse_uq_results(
-        campaign, qois, sampler, distributions, uq_params=uq_params)
-
-    # ── Visualise ───────────────────────────────────────────────────────────────────────────
     _, _, uncertain_specs = define_model_parameters(config)
-    visualise_results(results, qois, distributions, timestamp=timestamp,
-                      param_specs=uncertain_specs, config=config)
+    uid = campaign_uid(campaign)
 
-    # Persist campaign config
+    def _provenance(status, extra=None):
+        path = save_campaign_provenance(
+            campaign, config, config_file, status=status,
+            uq_params=uq_params, exec_params=exec_params,
+            param_specs=uncertain_specs, qois=qois, extra=extra)
+        logger.info("Campaign provenance (%s) saved to: %s", status, path)
+        return path
+
+    _provenance('prepared', extra={'log_file': os.path.abspath(log_file)})
+
+    try:
+        # ── Execute ──────────────────────────────────────────────────────────
+        campaign = run_uq_campaign(campaign, exec_params=exec_params)
+        campaign.campaign_db.dump()
+        run_table = save_run_table(campaign)
+
+        # ── Analyse ──────────────────────────────────────────────────────────
+        results = analyse_uq_results(
+            campaign, qois, sampler, distributions, uq_params=uq_params)
+
+        # ── Visualise ────────────────────────────────────────────────────────
+        plot_dir = os.path.abspath(f"plots_openmc_uq_{timestamp}")
+        visualise_results(results, qois, distributions, output_dir=plot_dir,
+                          timestamp=timestamp, param_specs=uncertain_specs,
+                          config=config)
+    except Exception as exc:
+        _provenance('failed', extra={'log_file': os.path.abspath(log_file),
+                                     'error': f"{type(exc).__name__}: {exc}"})
+        raise
+
+    # Persist analysis results and campaign config next to the provenance
+    outputs = {}
+    for label, obj in (('analysis_results', results), ('campaign_config', config)):
+        path = os.path.join(campaign.campaign_dir, f"{label}_{uid}.pickle")
+        with open(path, 'wb') as fh:
+            pickle.dump(obj, fh)
+        outputs[label] = path
     cfg_file = add_timestamp_to_filename("uq_campaign_config.pickle")
     with open(cfg_file, 'wb') as fh:
         pickle.dump(config, fh)
-    logger.info("Campaign configuration saved to: %s", cfg_file)
+    logger.info("Campaign configuration saved to: %s and %s",
+                cfg_file, outputs['campaign_config'])
+
+    outputs.update({
+        'run_table': run_table,
+        'plots_dir': plot_dir,
+        'log_file': os.path.abspath(log_file),
+        'campaign_config_cwd': os.path.abspath(cfg_file),
+    })
+    _provenance('completed', extra={'outputs': outputs})
 
     logger.info("")
-    logger.info("OpenMC UQ campaign completed successfully!")
+    logger.info("OpenMC UQ campaign %s completed successfully!", uid)
     logger.info("Full log saved to: %s", log_file)
     return results
 

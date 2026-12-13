@@ -27,13 +27,15 @@ uq/                                   run everything from here (relative paths!)
   geometry_visualisation.py           geometry plots (also called at campaign end)
   util/Encoder.py                     AdvancedYAMLEncoder (dot-path → YAML value, per-run seeds)
   util/seeding.py                     master seed → per-run (openmc_seed, pebble_seed)
+  util/provenance.py                  campaign metadata JSON in the campaign dir
   util/utils.py                       exec command building (local / spack+QCG-PJ)
   config/model_config.yaml            base model, 5 uncertain params, per-run seeding
   config/model_config_monoblock.yaml  monoblock fill
 slurm/archer2_openmc_uq.sh            ARCHER2 1-node, QCG-PJ + Spack OpenMC
-tests/                                pytest, no OpenMC needed (209 pass in conda env python311)
+tests/                                pytest, no OpenMC needed (217 pass in conda env python311)
   test_tbm_tallies.py                 tally definitions + balance arithmetic (stub openmc)
   test_seeding_and_outputs.py         seeding, encoder, run table, units, labels, parameter table
+  test_provenance.py                  provenance record, campaign UID uniqueness
 ```
 
 ## Commands
@@ -82,9 +84,8 @@ so real runs happen elsewhere (HPC).
   `geometry.pebble_seed` (`pack_spheres`), written by the encoder into the
   run's `config.yaml` together with `master_seed` and `run_index`.
 - Standalone runs: `pebble_seed: null` → same as `simulation.seed`.
-- Seeds are stored in the campaign DB, `uq_campaign_config_<ts>.pickle`
-  (master seed) and `campaign_runs_openmc_uq_<ts>.csv` (one row per run:
-  inputs, seeds, QoIs).
+- Seeds are stored in the campaign DB, the provenance JSON and config copies
+  (master seed) and `campaign_runs_<uid>.csv` (per-run seeds).
 
 ## TBM balance QoIs (`uq/tbm_tallies.py`)
 
@@ -111,10 +112,34 @@ inner air). All values per source neutron.
 - Fixed-source histories run to completion → no neutrons left "in flight";
   inventory only makes sense as the steady-state value above.
 
-## Outputs of a campaign (all gitignored, written to CWD = `uq/`)
+## Campaign provenance (`uq/util/provenance.py`)
 
-`openmc_campaign_<ts>_*/` (EasyVVUQ DB + `runs/`),
-`campaign_runs_openmc_uq_<ts>.csv`, `analysis_results_openmc_uq_<ts>.pickle`,
+> Provenance: 2026-12-13T20:58:08+01:00 · based on commit 447c81b (447c81b16ee7e583980c029db3cba12cb0aa978c) · source agent: Claude Code (VS Code extension), model claude-opus-5-5, session 4540bad0-64a9-45c7-a078-b168e164be54
+
+- Campaign UID = basename of the EasyVVUQ campaign dir
+  (`openmc_campaign_<ts>_<mkdtemp suffix>`), unique per campaign. The DB
+  `campaign_id` is not unique (1 in every fresh DB).
+- `save_campaign_provenance()` writes `provenance_<uid>.json` and
+  `model_config_<uid>.yaml` (resolved config, incl. master seed) into the
+  campaign dir. The driver calls it with `status` `prepared` (before
+  execution), then `completed` (+ `outputs` paths) or `failed` (+ `error`).
+  `created` is kept across rewrites.
+- Recorded: git commit/branch/remote/dirty + uncommitted files, Python and
+  package versions, `openmc` executable/version, `OPENMC_CROSS_SECTIONS` path +
+  sha256 of `cross_sections.xml`, host/user/platform/SLURM vars, `sys.argv`,
+  CWD, template path + sha256, particles/batches/seed mode/master seed, UQ and
+  exec settings, sampler class + n_samples, uncertain-parameter specs, QoIs.
+- In `spack` exec mode the OpenMC/nuclear-data fields describe the
+  orchestrator env, not the Spack env running the samples (that is in
+  `execution`).
+
+## Outputs of a campaign (all gitignored)
+
+In the campaign dir `uq/openmc_campaign_<uid>/`: `campaign.db`, `runs/`,
+`provenance_<uid>.json`, `model_config_<uid>.yaml`, `campaign_runs_<uid>.csv`
+(one row per run: inputs, seeds, QoIs), `analysis_results_<uid>.pickle`,
+`campaign_config_<uid>.pickle`.
+In `uq/` (as before): `analysis_results_openmc_uq_<ts>.pickle`,
 `uq_campaign_config_<ts>.pickle`, `openmc_uq_campaign_<ts>.log`, and
 `plots_openmc_uq_<ts>/` with: Sobol bars/pies/heatmaps, QoI stats, relative-std
 (CoV) bar plot, `qoi_statistics_table.{png,csv}`, `parameter_table.{png,csv}`,

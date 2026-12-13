@@ -148,10 +148,14 @@ class TestDriverSeeding:
                            ('tritium_production_rate', 0): [1e-7, 2e-7]})
 
         class _Campaign:
+            campaign_dir = str(tmp_path / 'openmc_campaign_TS_abc123')
+
             def get_collation_result(self):
                 return df
-        monkeypatch.chdir(tmp_path)
-        path = save_run_table(_Campaign(), 'TS')
+        os.makedirs(_Campaign.campaign_dir)
+        path = save_run_table(_Campaign())
+        assert path == os.path.join(_Campaign.campaign_dir,
+                                    'campaign_runs_openmc_campaign_TS_abc123.csv')
         with open(path) as fh:
             rows = list(csv.DictReader(fh))
         assert set(SEED_COLUMNS) <= set(rows[0])
