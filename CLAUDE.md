@@ -65,13 +65,17 @@ cd .. && python -m pytest -q
 - `requirements.txt` must not require qcg-pilotjob>=0.14: easyvvuq 1.3 pins
   ~=0.13 and pip then silently falls back to easyvvuq 1.2.3.1. `easyqcgpj`
   does not exist; QCGPJPool is `easyvvuq.actions.QCGPJPool`.
-- Nuclear data: ENDF/B-VIII.0 HDF5 planned at
-  `~/nuclear_data/endfb-viii.0-hdf5/cross_sections.xml` (set as
-  `OPENMC_CROSS_SECTIONS` env var of openmc-env). Download paused (slow WLAN)
-  at `~/nuclear_data/downloads/endfb-viii.0-hdf5.tar.xz`; resume with
-  `curl -L -C - -o <file> https://anl.box.com/shared/static/uhbxlrx7hvxqw27psymfbhi7bx7s6u6a.xz`
-  (complete = 3383607420 bytes). Without it OpenMC cannot transport, but
-  `build_openmc_model()` + `export_to_xml()` work (checked).
+- Nuclear data: ENDF/B-VIII.0 HDF5 (official OpenMC library, 690 files,
+  13 GB) at `~/nuclear_data/endfb-viii.0-hdf5/`; `OPENMC_CROSS_SECTIONS` is a
+  conda env var of openmc-env (set on activation). Archive kept at
+  `~/nuclear_data/downloads/endfb-viii.0-hdf5.tar.xz` (3383607420 bytes).
+- Verified 2026-12-14 (nominal inputs, 1e6 histories, ~11 s/run on 16
+  threads; pebble packing ~6.5 s of it): TBR 1.93e-7, total flux 135.3,
+  inner flux 4.22e-4, heating 102.4 (match the earlier campaign means);
+  TBM incident 1.884e-3, leakage 1.913e-3 (in mainly via front face, out via
+  back), balance residual 1.1e-5 vs stat. error ~6e-5; whole-domain escape
+  1.0201 = OpenMC leakage fraction. Old definition (sum of signed currents on
+  6 infinite planes) gives 0.2787 = the old table's "incident"/"leakage".
 - Local parallelism: EasyVVUQ's default pool (`pool=None`) is a
   ThreadPoolExecutor with min(32, cores+4) workers, i.e. NOT serial. The
   driver passes an explicit `ThreadPoolExecutor(n_workers)` (default 1) and
@@ -183,7 +187,8 @@ Nothing result-like is committed on any branch.
    `model_config_graphite_liner*.yaml` would still run the base model. The
    user does not want the TBM liner variants used; they keep the old tallies
    and have no per-run seeding.
-3. `extract_qois` writes 0.0 on extraction failure (logged as a warning, not
-   fatal). Statepoint name assumes `statepoint.<batches>.h5`.
+3. `extract_qois` reads `Tally.mean` (get_pandas_dataframe() raises with
+   pandas 3) and writes NaN on failure. Statepoint name assumes
+   `statepoint.<batches>.h5`.
 4. `tbm_inner_flux` / `tritium_production_rate` use a MaterialFilter on the
    ceramic; `tbm_heating` is ceramic only, not the whole TBM.
