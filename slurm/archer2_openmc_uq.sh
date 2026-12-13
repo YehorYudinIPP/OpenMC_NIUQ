@@ -37,11 +37,11 @@ export WORK="/work/e05/e05/yyudin01"
 # Directory where this repository is checked out on the Lustre filesystem:
 REPO_DIR="$WORK/OpenMC_NIUQ"
 
-# Python virtualenv that contains EasyVVUQ, qcg-pilotjob, and easyqcgpj.
+# Python virtualenv that contains EasyVVUQ and qcg-pilotjob.
 # This must NOT be the Spack OpenMC environment — it is the orchestration env.
 # Install extra dependencies once with:
 #   source "$VENV_DIR/bin/activate"
-#   pip install qcg-pilotjob easyqcgpj
+#   pip install qcg-pilotjob
 VENV_DIR="$WORK/venvs/easyvvuq_tmap8"
 
 # =============================================================================
@@ -131,7 +131,7 @@ echo "------------------------------------------------------------"
     echo "       If you need to create it:"
     echo "         python3 -m venv $VENV_DIR"
     echo "         source $VENV_DIR/bin/activate"
-    echo "         pip install easyvvuq qcg-pilotjob easyqcgpj chaospy numpy pyyaml matplotlib"
+    echo "         pip install easyvvuq qcg-pilotjob chaospy numpy pyyaml matplotlib"
     exit 1
 }
 

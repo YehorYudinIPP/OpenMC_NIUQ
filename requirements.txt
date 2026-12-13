@@ -16,8 +16,7 @@ chaospy >= 4.3
 # Required only when using --exec-mode spack
 # qcg-pilotjob uses a LocalManager that works on a single workstation
 # as well as inside a SLURM allocation (reads SLURM_NTASKS automatically).
-qcg-pilotjob >= 0.14
-easyqcgpj >= 0.4
+qcg-pilotjob >= 0.14   # QCGPJPool itself ships with EasyVVUQ (easyvvuq.actions)
 
 # General scientific stack
 numpy

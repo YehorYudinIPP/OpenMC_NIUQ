@@ -132,3 +132,61 @@ def test_package_versions_lists_core_packages():
     assert v['python']
     for name in ('openmc', 'easyvvuq', 'numpy'):
         assert name in v
+
+
+# ── Parallel (spack / QCG-PJ) execution wiring ───────────────────────────────
+
+class TestSpackExecution:
+    """run_uq_campaign(exec_mode='spack') must use easyvvuq.actions.QCGPJPool."""
+
+    @pytest.fixture()
+    def fakes(self, monkeypatch, tmp_path):
+        import types
+        calls = {}
+
+        class FakeExecutor:
+            def __init__(self, *args, wd='.', resources=None, **kw):
+                calls['executor'] = {'wd': wd, 'resources': resources}
+
+        class FakePool:
+            def __init__(self, qcgpj_executor=None, **kw):
+                calls['pool_executor'] = qcgpj_executor
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        qcgpj_mod = types.ModuleType('qcg.pilotjob.executor_api.qcgpj_executor')
+        qcgpj_mod.QCGPJExecutor = FakeExecutor
+        for name in ('qcg', 'qcg.pilotjob', 'qcg.pilotjob.executor_api'):
+            monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+        monkeypatch.setitem(sys.modules, 'qcg.pilotjob.executor_api.qcgpj_executor', qcgpj_mod)
+        import easyvvuq.actions
+        monkeypatch.setattr(easyvvuq.actions, 'QCGPJPool', FakePool)
+
+        class Campaign:
+            campaign_dir = str(tmp_path)
+
+            def execute(self, pool=None):
+                calls['pool'] = pool
+                return self
+
+            def collate(self):
+                calls['collated'] = True
+
+        return calls, Campaign()
+
+    def test_n_cores_passed_as_resources(self, fakes):
+        from easyvvuq_openmc import run_uq_campaign
+        calls, campaign = fakes
+        run_uq_campaign(campaign, exec_params={'exec_mode': 'spack', 'n_cores': 4})
+        assert calls['executor'] == {'wd': campaign.campaign_dir, 'resources': '4'}
+        assert calls['pool'] is not None and calls['collated']
+
+    def test_auto_cores(self, fakes):
+        from easyvvuq_openmc import run_uq_campaign
+        calls, campaign = fakes
+        run_uq_campaign(campaign, exec_params={'exec_mode': 'spack'})
+        assert calls['executor']['resources'] is None

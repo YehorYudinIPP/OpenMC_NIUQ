@@ -622,18 +622,23 @@ def run_uq_campaign(campaign, exec_params=None):
             n_cores if n_cores is not None else "auto",
         )
         try:
-            from qcg.pilotjob.api.manager import LocalManager   # noqa: PLC0415
-            from easyqcgpj.pool import QCGPJPool                # noqa: PLC0415
+            from easyvvuq.actions import QCGPJPool  # noqa: PLC0415
+            from qcg.pilotjob.executor_api.qcgpj_executor import (  # noqa: PLC0415
+                QCGPJExecutor,
+            )
         except ImportError as exc:
             raise ImportError(
-                "exec_mode='spack' requires 'qcg-pilotjob' and 'easyqcgpj'. "
-                "Install them with: pip install qcg-pilotjob easyqcgpj"
+                "exec_mode='spack' requires 'qcg-pilotjob' (QCGPJPool ships "
+                "with EasyVVUQ). Install it with: pip install qcg-pilotjob"
             ) from exc
 
-        with QCGPJPool(
-            qcgpj_executor=LocalManager,
-            num_cores=n_cores,
-        ) as pool:
+        # resources=None -> QCG-PJ uses all local cores, or the SLURM
+        # allocation when running inside one; otherwise '--nodes <n_cores>'.
+        executor = QCGPJExecutor(
+            wd=campaign.campaign_dir,
+            resources=str(n_cores) if n_cores is not None else None,
+        )
+        with QCGPJPool(qcgpj_executor=executor) as pool:
             campaign.execute(pool=pool).collate()
 
     else:
@@ -794,7 +799,7 @@ def perform_uq_openmc(config_file=None, fixed_params=None, uq_params=None,
                 "'local': serial, current Python env (default). "
                 "'spack': parallel via QCG-PJ, each task wrapped with "
                 "'spack -e <env> env run python3 ...'. "
-                "Requires qcg-pilotjob and easyqcgpj to be installed."
+                "Requires qcg-pilotjob to be installed."
             ),
         )
         parser.add_argument(

@@ -36,7 +36,7 @@ import yaml
 _REPO_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 _PACKAGES = ('openmc', 'easyvvuq', 'chaospy', 'numpy', 'scipy', 'pandas',
-             'matplotlib', 'yaml', 'qcg.pilotjob', 'easyqcgpj')
+             'matplotlib', 'yaml', 'qcg.pilotjob')
 
 _SLURM_VARS = ('SLURM_JOB_ID', 'SLURM_JOB_NAME', 'SLURM_JOB_NODELIST',
                'SLURM_NTASKS', 'SLURM_CPUS_PER_TASK', 'SLURM_JOB_ACCOUNT',
