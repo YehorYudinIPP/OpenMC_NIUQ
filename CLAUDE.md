@@ -192,3 +192,17 @@ Nothing result-like is committed on any branch.
    `statepoint.<batches>.h5`.
 4. `tbm_inner_flux` / `tritium_production_rate` use a MaterialFilter on the
    ceramic; `tbm_heating` is ceramic only, not the whole TBM.
+5. **First campaign (2026-12-14, `uq/openmc_campaign_20261214_000233_l1cpotis`,
+   PCE p=1, 32 runs, 1e6 histories/run, independent seeds) is noise-dominated.**
+   Per-run MC rel. errors (from statepoints): TBR median 15% (up to 59%,
+   heavy-tailed: thermal neutrons + Li-6 1/v), residence time 22%, inner flux
+   4.3%, heating 4.6%, incident 2.4%, total flux 0.1%; the ensemble CoVs are
+   about the same size (TBR 35% run-to-run, incident 2.2%), so Sobol indices
+   are fitted to noise. Need ~25x more histories for TBR or variance
+   reduction (source/angle biasing towards the TBM, weight windows), and
+   per-run std devs stored with the QoIs. The old campaign used seed=1 in
+   every run (correlated noise), hiding this. PCE p=1 gives S1 = ST by
+   construction (no interaction terms).
+6. **TBR scores `(n,t)` = MT 105 only**: Li-6(n,t)a, but not Li-7(n,n't)a
+   (MT 33), which matters for 14 MeV neutrons in 92.5% Li-7.
+   `H3-production` counts all tritium-producing reactions. Not changed yet.
