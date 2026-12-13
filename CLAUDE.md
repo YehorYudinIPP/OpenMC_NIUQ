@@ -32,7 +32,7 @@ uq/                                   run everything from here (relative paths!)
   config/model_config.yaml            base model, 5 uncertain params, per-run seeding
   config/model_config_monoblock.yaml  monoblock fill
 slurm/archer2_openmc_uq.sh            ARCHER2 1-node, QCG-PJ + Spack OpenMC
-tests/                                pytest, no OpenMC needed (217 pass in conda env python311)
+tests/                                pytest, no OpenMC needed (223 pass in conda env openmc-env)
   test_tbm_tallies.py                 tally definitions + balance arithmetic (stub openmc)
   test_seeding_and_outputs.py         seeding, encoder, run table, units, labels, parameter table
   test_provenance.py                  provenance record, campaign UID uniqueness
@@ -46,14 +46,38 @@ python openmc_model_run.py --config config/model_config.yaml       # single run 
 python diagnose_tbm_currents.py --config config/model_config.yaml --particles 20000 --batches 20
 python easyvvuq_openmc.py --config config/model_config.yaml --uq-scheme pce --p-order 2
 python easyvvuq_openmc.py --uq-scheme qmc --n-samples 256
-python easyvvuq_openmc.py --exec-mode spack --n-cores 4 --spack-env <env> --spack-bin <spack>
+python easyvvuq_openmc.py --n-workers 4 --uq-scheme pce --p-order 1   # 4 runs at a time, cores//4 OpenMP threads each
+python easyvvuq_openmc.py --exec-mode spack --n-cores 4 --spack-env <env> --spack-bin <spack>   # HPC only
 python visualise_uq_results.py -r analysis_results_openmc_uq_<ts>.pickle -c uq_campaign_config_<ts>.pickle
 cd .. && python -m pytest -q
 ```
 
-Local machine (WSL): OpenMC is **not** installed in any conda env,
-`OPENMC_CROSS_SECTIONS` is unset, and conda-forge/PyPI were unreachable for it,
-so real runs happen elsewhere (HPC).
+## Local environment
+
+> Provenance: 2026-12-13T21:46:24+01:00 · based on commit 88be15e (88be15ea5a57d88087ecf19e88a21090ae10730c) · source agent: Claude Code (VS Code extension), model claude-opus-5-5, session 4540bad0-64a9-45c7-a078-b168e164be54
+
+- One conda env for driver and samples: `conda activate openmc-env`
+  (`~/miniconda3/envs/openmc-env`): Python 3.11, openmc 0.15.3 (conda-forge),
+  easyvvuq 1.3 (latest), chaospy 4.3.2, numpoly 1.1.3, numpy 1.26.4 (pip;
+  easyvvuq 1.3 pins numpy<2), setuptools<81 (chaospy needs pkg_resources),
+  six (numpoly needs it, undeclared). `utils.get_openmc_python()` picks this
+  env's python for every sample.
+- `requirements.txt` must not require qcg-pilotjob>=0.14: easyvvuq 1.3 pins
+  ~=0.13 and pip then silently falls back to easyvvuq 1.2.3.1. `easyqcgpj`
+  does not exist; QCGPJPool is `easyvvuq.actions.QCGPJPool`.
+- Nuclear data: ENDF/B-VIII.0 HDF5 planned at
+  `~/nuclear_data/endfb-viii.0-hdf5/cross_sections.xml` (set as
+  `OPENMC_CROSS_SECTIONS` env var of openmc-env). Download paused (slow WLAN)
+  at `~/nuclear_data/downloads/endfb-viii.0-hdf5.tar.xz`; resume with
+  `curl -L -C - -o <file> https://anl.box.com/shared/static/uhbxlrx7hvxqw27psymfbhi7bx7s6u6a.xz`
+  (complete = 3383607420 bytes). Without it OpenMC cannot transport, but
+  `build_openmc_model()` + `export_to_xml()` work (checked).
+- Local parallelism: EasyVVUQ's default pool (`pool=None`) is a
+  ThreadPoolExecutor with min(32, cores+4) workers, i.e. NOT serial. The
+  driver passes an explicit `ThreadPoolExecutor(n_workers)` (default 1) and
+  sets `OMP_NUM_THREADS = omp_threads` (default cores // n_workers) for the
+  OpenMC subprocesses; both are recorded in the provenance `execution`.
+- Machine: 22 cores (WSL2).
 
 ## How the UQ plumbing works
 

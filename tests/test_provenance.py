@@ -190,3 +190,47 @@ class TestSpackExecution:
         calls, campaign = fakes
         run_uq_campaign(campaign, exec_params={'exec_mode': 'spack'})
         assert calls['executor']['resources'] is None
+
+
+# ── Local parallel execution ─────────────────────────────────────────────────
+
+class TestLocalParallelism:
+    def test_defaults_serial_with_all_cores(self, monkeypatch):
+        from easyvvuq_openmc import resolve_local_parallelism
+        monkeypatch.setattr(os, 'cpu_count', lambda: 22)
+        p = {'exec_mode': 'local'}
+        assert resolve_local_parallelism(p) == (1, 22)
+        assert p['n_workers'] == 1 and p['omp_threads'] == 22
+
+    def test_threads_split_between_workers(self, monkeypatch):
+        from easyvvuq_openmc import resolve_local_parallelism
+        monkeypatch.setattr(os, 'cpu_count', lambda: 22)
+        assert resolve_local_parallelism({'n_workers': 4}) == (4, 5)
+        assert resolve_local_parallelism({'n_workers': 64}) == (64, 1)
+
+    def test_explicit_threads(self):
+        from easyvvuq_openmc import resolve_local_parallelism
+        assert resolve_local_parallelism({'n_workers': 2, 'omp_threads': 3}) == (2, 3)
+
+    def test_run_uses_bounded_pool_and_sets_omp(self, monkeypatch, tmp_path):
+        from concurrent.futures import ThreadPoolExecutor
+        from easyvvuq_openmc import run_uq_campaign
+        monkeypatch.delenv('OMP_NUM_THREADS', raising=False)
+        seen = {}
+
+        class Campaign:
+            campaign_dir = str(tmp_path)
+
+            def execute(self, pool=None):
+                seen['pool'] = pool
+                seen['omp'] = os.environ.get('OMP_NUM_THREADS')
+                return self
+
+            def collate(self):
+                seen['collated'] = True
+
+        run_uq_campaign(Campaign(), exec_params={'exec_mode': 'local',
+                                                 'n_workers': 3, 'omp_threads': 2})
+        assert isinstance(seen['pool'], ThreadPoolExecutor)
+        assert seen['pool']._max_workers == 3
+        assert seen['omp'] == '2' and seen['collated']

@@ -21,12 +21,16 @@ Supports two UQ methods:
 Execution modes (``--exec-mode``)
 ----------------------------------
 local (default)
-    Every OpenMC sample runs serially in the same Python / conda environment
-    that drives EasyVVUQ.  No additional dependencies are required.
+    OpenMC samples run on this machine with the Python of the ``openmc-env``
+    conda environment (or the current one).  ``--n-workers N`` samples run
+    concurrently (default 1 = serial), each with ``--omp-threads T`` OpenMP
+    threads (default: cores // N, passed as OMP_NUM_THREADS).  No additional
+    dependencies are required.
 
-    Example command::
+    Example commands::
 
         python easyvvuq_openmc.py --exec-mode local --uq-scheme pce --p-order 2
+        python easyvvuq_openmc.py --n-workers 4 --uq-scheme pce --p-order 1
 
 spack
     EasyVVUQ orchestration stays in the regular Python environment.
@@ -161,6 +165,7 @@ code changes are needed in this file**.
 import argparse
 import logging
 import os
+from concurrent.futures import ThreadPoolExecutor
 import pickle
 import sys
 import warnings
@@ -586,6 +591,25 @@ def save_run_table(campaign):
 # Campaign execution
 # ---------------------------------------------------------------------------
 
+def resolve_local_parallelism(exec_params):
+    """
+    Return ``(n_workers, omp_threads)`` for local execution and store both
+    in *exec_params* (so they are recorded in the provenance).
+
+    ``n_workers`` (default 1) OpenMC runs execute concurrently, each with
+    ``omp_threads`` OpenMP threads (default: available cores // n_workers,
+    at least 1), so the machine is not oversubscribed.
+    """
+    n_workers = max(1, int(exec_params.get('n_workers') or 1))
+    omp_threads = exec_params.get('omp_threads')
+    if not omp_threads:
+        omp_threads = max(1, (os.cpu_count() or 1) // n_workers)
+    omp_threads = max(1, int(omp_threads))
+    exec_params['n_workers'] = n_workers
+    exec_params['omp_threads'] = omp_threads
+    return n_workers, omp_threads
+
+
 def run_uq_campaign(campaign, exec_params=None):
     """
     Execute all runs in the campaign and collate results.
@@ -612,8 +636,15 @@ def run_uq_campaign(campaign, exec_params=None):
     mode = exec_params.get('exec_mode', 'local')
 
     if mode == 'local':
-        logger.info("Running UQ campaign (local serial execution)…")
-        campaign.execute().collate()
+        n_workers, omp_threads = resolve_local_parallelism(exec_params)
+        # Each sample is an OpenMC subprocess that inherits OMP_NUM_THREADS.
+        os.environ['OMP_NUM_THREADS'] = str(omp_threads)
+        logger.info("Running UQ campaign locally: %d concurrent OpenMC run(s) "
+                    "x %d OpenMP thread(s) each", n_workers, omp_threads)
+        # An explicit pool: EasyVVUQ's default ThreadPoolExecutor() would run
+        # up to min(32, cores + 4) OpenMC processes at once.
+        with ThreadPoolExecutor(max_workers=n_workers) as pool:
+            campaign.execute(pool=pool).collate()
 
     elif mode == 'spack':
         n_cores = exec_params.get('n_cores', None)
@@ -837,6 +868,24 @@ def perform_uq_openmc(config_file=None, fixed_params=None, uq_params=None,
                 "when running inside a SLURM allocation)."
             ),
         )
+        parser.add_argument(
+            '--n-workers',
+            type=int,
+            default=1,
+            help=(
+                "Number of OpenMC samples run concurrently with "
+                "--exec-mode=local (default: 1, i.e. serial)."
+            ),
+        )
+        parser.add_argument(
+            '--omp-threads',
+            type=int,
+            default=None,
+            help=(
+                "OpenMP threads per OpenMC run with --exec-mode=local "
+                "(default: available cores // n-workers)."
+            ),
+        )
         args = parser.parse_args()
         config_file = args.config
 
@@ -855,6 +904,9 @@ def perform_uq_openmc(config_file=None, fixed_params=None, uq_params=None,
                 exec_params['spack_bin'] = args.spack_bin
             if args.n_cores is not None:
                 exec_params['n_cores'] = args.n_cores
+            exec_params['n_workers'] = args.n_workers
+            if args.omp_threads is not None:
+                exec_params['omp_threads'] = args.omp_threads
 
     config = load_config(config_file)
     if config is None:
@@ -889,6 +941,8 @@ def perform_uq_openmc(config_file=None, fixed_params=None, uq_params=None,
         logger.info("Campaign provenance (%s) saved to: %s", status, path)
         return path
 
+    if exec_params.get('exec_mode', 'local') == 'local':
+        resolve_local_parallelism(exec_params)
     _provenance('prepared', extra={'log_file': os.path.abspath(log_file)})
 
     try:

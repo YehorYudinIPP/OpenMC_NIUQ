@@ -1,24 +1,30 @@
 # OpenMC_NIUQ – Python dependencies
 #
-# Install with:
-#   conda create -n openmc-env -c conda-forge openmc
+# Install with (one environment for EasyVVUQ and OpenMC):
+#   conda create -n openmc-env -c conda-forge python=3.11 openmc pip
 #   conda activate openmc-env
 #   pip install -r requirements.txt
+#
+# Tested 2026-12-13: openmc 0.15.3 (conda-forge), easyvvuq 1.3, chaospy 4.3.2,
+# numpoly 1.1.3, numpy 1.26.4, Python 3.11.
 
 # Neutron transport (install via conda-forge, not pip):
 #   openmc >= 0.14
 
-# Uncertainty quantification
-easyvvuq >= 1.2
-chaospy >= 4.3
+# Uncertainty quantification.  easyvvuq 1.3 pins numpy<2, chaospy==4.3.2,
+# numpoly==1.1.3 and qcg-pilotjob~=0.13.0 itself.
+easyvvuq >= 1.3
+# chaospy 4.3.2 imports pkg_resources (removed in setuptools 81) and
+# numpoly 1.1.3 imports six without declaring it.
+setuptools < 81
+six
 
-# Parallel execution via QCG Pilot Job Manager
-# Required only when using --exec-mode spack
-# qcg-pilotjob uses a LocalManager that works on a single workstation
-# as well as inside a SLURM allocation (reads SLURM_NTASKS automatically).
-qcg-pilotjob >= 0.14   # QCGPJPool itself ships with EasyVVUQ (easyvvuq.actions)
+# Parallel execution via QCG Pilot Job Manager (--exec-mode spack, HPC only)
+# is installed by easyvvuq (qcg-pilotjob ~= 0.13).  Local parallelism uses
+# --n-workers / --omp-threads and needs nothing extra.
 
 # General scientific stack
 numpy
 pyyaml
 matplotlib
+pytest
