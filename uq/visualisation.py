@@ -30,19 +30,33 @@ from scipy.stats import gaussian_kde
 _QOI_LABELS = {
     "tritium_production_rate": "Tritium Production Rate (TBR)",
     "total_neutron_flux": "Total Neutron Flux",
-    "tbm_incident_flux": "TBM Incident Neutron Flux",
+    "tbm_incident_flux": "TBM Incident Neutrons",
     "tbm_inner_flux": "TBM Inner Neutron Flux",
     "tbm_heating": "TBM Nuclear Heating",
     "tbm_neutron_leakage": "TBM Neutron Leakage",
+    "tbm_absorption": "TBM Neutron Absorption",
+    "tbm_neutron_multiplication": "TBM Neutron Multiplication",
+    "tbm_net_inflow": "TBM Net Neutron Inflow",
+    "tbm_balance_residual": "TBM Neutron Balance Residual",
+    "tbm_neutron_residence_time": "TBM Neutron Residence Time",
 }
 
+# Units of the raw OpenMC tally values.  Fixed-source tallies are normalised
+# per source particle; 'flux' is a track-length estimator integrated over the
+# tallied volume (n·cm per source n).  Multiply by the source strength [n/s]
+# for rates, and divide flux by the cell volume for n/cm²/s.
 _QOI_UNITS = {
     "tritium_production_rate": "T/source neutron",
-    "total_neutron_flux": "n/cm²/s per source",
-    "tbm_incident_flux": "n/cm²/s",
-    "tbm_inner_flux": "n/cm²/s",
+    "total_neutron_flux": "n·cm/source neutron",
+    "tbm_incident_flux": "n/source neutron",
+    "tbm_inner_flux": "n·cm/source neutron",
     "tbm_heating": "eV/source neutron",
-    "tbm_neutron_leakage": "n/cm²/s",
+    "tbm_neutron_leakage": "n/source neutron",
+    "tbm_absorption": "reactions/source neutron",
+    "tbm_neutron_multiplication": "n/source neutron",
+    "tbm_net_inflow": "n/source neutron",
+    "tbm_balance_residual": "n/source neutron",
+    "tbm_neutron_residence_time": "s/source neutron",
 }
 
 _PARAM_LABELS = {
@@ -50,7 +64,16 @@ _PARAM_LABELS = {
     "li6_enrichment": r"$^{6}$Li Enrichment",
     "pebble_radius": "Pebble Radius",
     "packing_fraction": "Packing Fraction",
-    "graphite_thickness": "Graphite Thickness",
+    "graphite_thickness": "Target Graphite Thickness",
+}
+
+# Plain-text descriptions (with units) for the input-parameter table
+_PARAM_DESCRIPTIONS = {
+    "li_ceramic_density": "Li₂TiO₃ pebble density (g/cm³)",
+    "li6_enrichment": "Li-6 enrichment of Li (wt%)",
+    "pebble_radius": "pebble radius (cm)",
+    "packing_fraction": "random packing fraction (–)",
+    "graphite_thickness": "graphite layer thickness, target (cm)",
 }
 
 _PRIMARY_COLOR = "#4C72B0"
@@ -67,9 +90,30 @@ def _unit_for_qoi(qoi):
     return _QOI_UNITS.get(qoi, "")
 
 
+def _param_key(param, table):
+    """
+    Find *param* in *table*, also for auto-discovered names that carry a
+    path prefix (``geometry_pebble_radius`` -> ``pebble_radius``,
+    ``li_ceramic_li6_enrichment`` -> ``li6_enrichment``).
+    """
+    if param in table:
+        return param
+    for key in sorted(table, key=len, reverse=True):
+        if param.endswith("_" + key):
+            return key
+    return None
+
+
 def _label_for_param(param):
     """Return a human-readable label for a parameter name."""
-    return _PARAM_LABELS.get(param, param)
+    key = _param_key(param, _PARAM_LABELS)
+    return _PARAM_LABELS[key] if key else param
+
+
+def _description_for_param(param):
+    """Return a plain-text description (with units) for a parameter name."""
+    key = _param_key(param, _PARAM_DESCRIPTIONS)
+    return _PARAM_DESCRIPTIONS[key] if key else param
 
 
 # ---------------------------------------------------------------------------
@@ -487,7 +531,74 @@ def plot_qoi_statistics_table(results, qois, output_dir):
     filepath = os.path.join(output_dir, "qoi_statistics_table.png")
     fig.savefig(filepath, dpi=150, bbox_inches="tight")
     plt.close(fig)
-    print(f"  ✓ QoI statistics table saved: {filepath}")
+    _write_csv(os.path.join(output_dir, "qoi_statistics_table.csv"),
+               ["Quantity of Interest", "Units", "Mean", "Std Dev"], rows)
+    print(f"  ✓ QoI statistics table saved: {filepath} (+ .csv)")
+    return filepath
+
+
+# ---------------------------------------------------------------------------
+# Input-parameter table
+# ---------------------------------------------------------------------------
+
+def _write_csv(path, header, rows):
+    import csv
+    with open(path, "w", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(header)
+        writer.writerows(rows)
+
+
+def _format_distribution(spec):
+    pdf = str(spec.get("pdf", "uniform")).capitalize()
+    cov = 100.0 * float(spec.get("relative_stdev", 0.0))
+    return f"{pdf}, CoV {cov:g}%"
+
+
+def plot_parameter_table(param_specs, output_dir):
+    """
+    Render the uncertain-input table (Parameter, Description, Default,
+    Distribution) as PNG and CSV.
+
+    Parameters
+    ----------
+    param_specs : list[dict]
+        Specs from ``discover_uncertain_parameters`` (keys ``name``, ``mean``,
+        ``relative_stdev``, ``pdf``).
+    output_dir : str
+        Directory where the files are saved.
+
+    Returns
+    -------
+    str or None
+        Path to the PNG, or None when *param_specs* is empty.
+    """
+    if not param_specs:
+        return None
+    header = ["Parameter", "Description", "Default", "Distribution"]
+    rows = [[spec["name"], _description_for_param(spec["name"]),
+             f"{float(spec['mean']):g}", _format_distribution(spec)]
+            for spec in param_specs]
+
+    fig, ax = plt.subplots(figsize=(10, 1.0 + 0.45 * len(rows)))
+    ax.axis("off")
+    table = ax.table(cellText=rows, colLabels=header, loc="center",
+                     cellLoc="center")
+    table.auto_set_font_size(False)
+    table.set_fontsize(10)
+    table.auto_set_column_width(col=list(range(len(header))))
+    table.scale(1, 1.4)
+    for j in range(len(header)):
+        table[0, j].set_facecolor(_PRIMARY_COLOR)
+        table[0, j].set_text_props(color="white", fontweight="bold")
+    ax.set_title("Uncertain Input Parameters", fontsize=14, pad=20)
+    fig.tight_layout()
+
+    filepath = os.path.join(output_dir, "parameter_table.png")
+    fig.savefig(filepath, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    _write_csv(os.path.join(output_dir, "parameter_table.csv"), header, rows)
+    print(f"  ✓ Parameter table saved: {filepath} (+ .csv)")
     return filepath
 
 
@@ -751,7 +862,7 @@ def plot_qoi_individual_runs(results, qois, output_dir):
 # ---------------------------------------------------------------------------
 
 def visualise_results(results, qois, distributions, output_dir=None,
-                      timestamp=None):
+                      timestamp=None, param_specs=None, config=None):
     """
     Generate all standard post-campaign visualisation plots.
 
@@ -768,6 +879,12 @@ def visualise_results(results, qois, distributions, output_dir=None,
         exist.  Defaults to ``plots_openmc_uq_<timestamp>/``.
     timestamp : str or None
         Timestamp string appended to the default directory name.
+    param_specs : list[dict] or None
+        Uncertain-parameter specs; when given, the input-parameter table is
+        generated.
+    config : dict or None
+        Model configuration; when given, geometry plots are generated in
+        ``<output_dir>/geometry``.
 
     Returns
     -------
@@ -827,6 +944,20 @@ def visualise_results(results, qois, distributions, output_dir=None,
     runs_path = plot_qoi_individual_runs(results, qois, output_dir)
     if runs_path is not None:
         saved_files.append(runs_path)
+
+    # 11. Input-parameter table
+    table_path = plot_parameter_table(param_specs, output_dir)
+    if table_path is not None:
+        saved_files.append(table_path)
+
+    # 12. Geometry (target layer stack-up, TBM cross-section, ...)
+    if config is not None:
+        try:
+            from geometry_visualisation import plot_geometry
+            saved_files.extend(
+                plot_geometry(config, os.path.join(output_dir, "geometry")))
+        except Exception as exc:  # noqa: BLE001 – plots must not abort the campaign
+            print(f"  ! Geometry plots skipped: {exc}")
 
     print(f" >> Visualisation complete. {len(saved_files)} plot(s) generated.")
     return saved_files

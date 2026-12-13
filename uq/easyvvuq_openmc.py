@@ -188,6 +188,7 @@ if parent_dir not in sys.path:
 
 # ── Local imports ─────────────────────────────────────────────────────────────
 from util.Encoder import AdvancedYAMLEncoder
+from util.seeding import SEED_COLUMNS, draw_master_seed
 from util.utils import (
     add_timestamp_to_filename,
     load_config,
@@ -449,6 +450,16 @@ def prepare_uq_campaign(config, config_file, fixed_params=None, uq_params=None,
         parameter_map[spec["name"]] = f"{spec['path']}.mean"
         type_conversions[spec["name"]] = float
 
+    # ── Per-run seeding ───────────────────────────────────────────────────────
+    master_seed = resolve_master_seed(config)
+    if master_seed is None:
+        logger.info("Seeding: fixed – every run uses simulation.seed=%s",
+                    config.get('simulation', {}).get('seed', 1))
+    else:
+        logger.info("Seeding: per run, master_seed=%d (OpenMC and pebble-"
+                    "packing seeds derived from master_seed and run index)",
+                    master_seed)
+
     # ── Encoder ───────────────────────────────────────────────────────────────
     encoder = AdvancedYAMLEncoder(
         template_fname=config_file,
@@ -456,14 +467,17 @@ def prepare_uq_campaign(config, config_file, fixed_params=None, uq_params=None,
         parameter_map=parameter_map,
         type_conversions=type_conversions,
         fixed_parameters=fixed_params or {},
+        master_seed=master_seed,
     )
     logger.info("Encoder prepared with parameter map: %s", parameter_map)
 
     # ── Decoder ───────────────────────────────────────────────────────────────
     results_file = config.get('output', {}).get('results_file', 'results.csv')
+    # Seeds are decoded too, so they are stored with each run in the campaign
+    # DB and the run table; the analysis only uses ``qois``.
     decoder = uq.decoders.SimpleCSV(
         target_filename=results_file,
-        output_columns=qois,
+        output_columns=list(qois) + list(SEED_COLUMNS),
     )
     logger.info("Decoder prepared for QoIs: %s", qois)
 
@@ -514,6 +528,55 @@ def prepare_uq_campaign(config, config_file, fixed_params=None, uq_params=None,
     logger.info("Campaign prepared. Sampler: %s", sampler)
 
     return campaign, qois, distributions, timestamp, sampler
+
+
+# ---------------------------------------------------------------------------
+# Seeding and run table
+# ---------------------------------------------------------------------------
+
+def resolve_master_seed(config):
+    """
+    Return the campaign master seed, or None for fixed seeding.
+
+    ``simulation.seed_mode: per_run`` (default when absent: ``fixed``) enables
+    per-run seeds.  ``simulation.master_seed: null`` draws a fresh one.  The
+    resolved value is written back into *config* so it is persisted with the
+    campaign config pickle.
+    """
+    sim = config.setdefault('simulation', {})
+    if sim.get('seed_mode', 'fixed') != 'per_run':
+        return None
+    if sim.get('master_seed') is None:
+        sim['master_seed'] = draw_master_seed()
+    sim['master_seed'] = int(sim['master_seed'])
+    return sim['master_seed']
+
+
+def _flatten_column(col):
+    """EasyVVUQ collation columns are tuples like ('qoi', 0) -> 'qoi'."""
+    if not isinstance(col, tuple):
+        return col
+    parts = [str(x) for x in col if x not in ('', 0)]
+    return '_'.join(parts) if parts else str(col[0])
+
+
+def save_run_table(campaign, timestamp):
+    """
+    Save one row per run (run id, sampled inputs, seeds, QoIs) as CSV.
+
+    Returns the file path, or None when the collation result is unavailable.
+    """
+    try:
+        df = campaign.get_collation_result()
+    except Exception as exc:  # noqa: BLE001 – persistence must not abort the campaign
+        logger.warning("Could not get collation result for run table: %s", exc)
+        return None
+    df = df.copy()
+    df.columns = [_flatten_column(c) for c in df.columns]
+    path = f"campaign_runs_openmc_uq_{timestamp}.csv"
+    df.to_csv(path, index=False)
+    logger.info("Per-run table (inputs, seeds, QoIs) saved to: %s", path)
+    return path
 
 
 # ---------------------------------------------------------------------------
@@ -811,13 +874,16 @@ def perform_uq_openmc(config_file=None, fixed_params=None, uq_params=None,
     # ── Execute ──────────────────────────────────────────────────────────────────────────────
     campaign = run_uq_campaign(campaign, exec_params=exec_params)
     campaign.campaign_db.dump()
+    save_run_table(campaign, timestamp)
 
     # ── Analyse ─────────────────────────────────────────────────────────────────────────────
     results = analyse_uq_results(
         campaign, qois, sampler, distributions, uq_params=uq_params)
 
     # ── Visualise ───────────────────────────────────────────────────────────────────────────
-    visualise_results(results, qois, distributions, timestamp=timestamp)
+    _, _, uncertain_specs = define_model_parameters(config)
+    visualise_results(results, qois, distributions, timestamp=timestamp,
+                      param_specs=uncertain_specs, config=config)
 
     # Persist campaign config
     cfg_file = add_timestamp_to_filename("uq_campaign_config.pickle")

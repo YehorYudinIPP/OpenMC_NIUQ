@@ -75,7 +75,12 @@ output:
   qoi:
     - tritium_production_rate   # T nuclei produced per source neutron (TBR)
     - total_neutron_flux        # total neutron flux intensity (n/cm²/s per source neutron)
-    - tbm_incident_flux         # neutron current incident on TBM casing surfaces
+    - tbm_incident_flux         # neutrons entering the TBM box (room -> casing crossings, per source n)
     - tbm_inner_flux            # neutron flux inside the TBM (Li2TiO3 ceramic)
     - tbm_heating               # nuclear heating in TBM ceramic (eV/source neutron)
-    - tbm_neutron_leakage       # neutron leakage current from TBM casing surfaces
+    - tbm_neutron_leakage       # neutrons leaving the TBM box (casing -> room crossings, per source n)
+    - tbm_absorption            # absorption reactions in all TBM cells (per source n)
+    - tbm_neutron_multiplication  # extra neutrons from (n,2n)/(n,3n)/(n,4n) in the TBM
+    - tbm_net_inflow            # incident - leakage
+    - tbm_balance_residual      # net_inflow - (absorption - multiplication); ~0
+    - tbm_neutron_residence_time  # mean time a source n spends in the TBM [s]; x source rate = inventory

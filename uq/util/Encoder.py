@@ -6,6 +6,8 @@ import os
 import yaml
 import math
 
+from .seeding import derive_run_seeds, run_index_from_dir
+
 
 class YAMLEncoder:
     """
@@ -93,7 +95,8 @@ class AdvancedYAMLEncoder(YAMLEncoder):
     """
 
     def __init__(self, template_fname, target_filename="config.yaml",
-                 parameter_map=None, type_conversions=None, fixed_parameters=None):
+                 parameter_map=None, type_conversions=None, fixed_parameters=None,
+                 master_seed=None):
         """
         Initialize the advanced YAML encoder.
 
@@ -109,7 +112,12 @@ class AdvancedYAMLEncoder(YAMLEncoder):
             Type conversions for parameters (e.g., {"enrichment": float})
         fixed_parameters : dict
             Parameters that are fixed for every run (not varied by EasyVVUQ)
+        master_seed : int or None
+            When given, every run gets its own ``simulation.seed`` (OpenMC) and
+            ``geometry.pebble_seed`` (pebble packing), derived from
+            ``master_seed`` and the run index (see ``util/seeding.py``).
         """
+        self.master_seed = None if master_seed is None else int(master_seed)
         self.template_fname = template_fname
         self.target_filename = target_filename
         self.parameter_map = parameter_map or {}
@@ -142,6 +150,18 @@ class AdvancedYAMLEncoder(YAMLEncoder):
 
         if self.fixed_parameters:
             self._update_fixed_parameters(config)
+
+        if self.master_seed is not None:
+            run_index = run_index_from_dir(target_dir)
+            openmc_seed, pebble_seed = derive_run_seeds(self.master_seed, run_index)
+            config.setdefault('simulation', {})
+            config.setdefault('geometry', {})
+            config['simulation']['seed'] = openmc_seed
+            config['simulation']['master_seed'] = self.master_seed
+            config['simulation']['run_index'] = run_index
+            config['geometry']['pebble_seed'] = pebble_seed
+            print(f" >> Run {run_index}: openmc_seed={openmc_seed}, "
+                  f"pebble_seed={pebble_seed} (master_seed={self.master_seed})")
 
         target_path = os.path.join(target_dir, self.target_filename)
         with open(target_path, 'w') as f:
@@ -202,6 +222,7 @@ class AdvancedYAMLEncoder(YAMLEncoder):
             "target_filename": self.target_filename,
             "parameter_map": self.parameter_map,
             "type_conversions": self.type_conversions,
+            "master_seed": self.master_seed,
         }
 
     @staticmethod
@@ -212,6 +233,7 @@ class AdvancedYAMLEncoder(YAMLEncoder):
             target_filename=serialized_encoder["target_filename"],
             parameter_map=serialized_encoder.get("parameter_map"),
             type_conversions=serialized_encoder.get("type_conversions"),
+            master_seed=serialized_encoder.get("master_seed"),
         )
 
 

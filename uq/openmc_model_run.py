@@ -19,6 +19,8 @@ import sys
 
 import yaml
 
+from tbm_tallies import TBM_QOIS, make_tbm_tallies, tbm_qois_from_statepoint
+
 
 # ---------------------------------------------------------------------------
 # Configuration helpers
@@ -99,7 +101,7 @@ def build_openmc_model(config):
     # ── Simulation settings ──────────────────────────────────────────────────
     particles  = int(sim_cfg.get('particles', 10000))
     batches    = int(sim_cfg.get('batches',   100))
-    seed       = int(sim_cfg.get('seed',      1))
+    seed, pebble_seed = resolve_seeds(config)
     output_dir = sim_cfg.get('output_directory', 'results/')
 
     os.makedirs(output_dir, exist_ok=True)
@@ -275,13 +277,10 @@ def build_openmc_model(config):
         all_cells = base_cells + [inner_cell]
 
     else:  # pebble bed
-        sphere_locations = openmc.model.pack_spheres(
-            region=inner_region,
-            radius=pebble_radius,
-            pf=packing_fraction,
-        )
+        sphere_locations = _pack_spheres_seeded(
+            openmc, inner_region, pebble_radius, packing_fraction, pebble_seed)
         print(f"Packed {len(sphere_locations)} pebbles "
-              f"(r={pebble_radius} cm, pf={packing_fraction})")
+              f"(r={pebble_radius} cm, pf={packing_fraction}, seed={pebble_seed})")
 
         # One Li2TiO3 cell per pebble (inside sphere)
         pebble_surfaces = []
@@ -326,13 +325,6 @@ def build_openmc_model(config):
     flux_tally = openmc.Tally(name='total_neutron_flux')
     flux_tally.scores = ['flux']
 
-    # Neutron flux incident on the TBM (surface current on TBM casing)
-    tbm_casing_surfaces = [casing_start, casing_end, casing_left,
-                           casing_right, casing_bottom, casing_top]
-    tbm_incident_tally = openmc.Tally(name='tbm_incident_flux')
-    tbm_incident_tally.filters = [openmc.SurfaceFilter(tbm_casing_surfaces)]
-    tbm_incident_tally.scores = ['current']
-
     # Neutron flux inside the TBM (ceramic material)
     tbm_inner_flux_tally = openmc.Tally(name='tbm_inner_flux')
     tbm_inner_flux_tally.filters = [openmc.MaterialFilter([li_ceramic])]
@@ -343,15 +335,21 @@ def build_openmc_model(config):
     tbm_heating_tally.filters = [openmc.MaterialFilter([li_ceramic])]
     tbm_heating_tally.scores = ['heating']
 
-    # Neutron leakage from the TBM (net outward current on casing surfaces)
-    tbm_leakage_tally = openmc.Tally(name='tbm_neutron_leakage')
-    tbm_leakage_tally.filters = [openmc.SurfaceFilter(tbm_casing_surfaces)]
-    tbm_leakage_tally.scores = ['current']
+    # TBM neutron balance: incident / leakage partial currents through the
+    # outer casing box, reactions and residence time (see tbm_tallies.py)
+    tbm_casing_surfaces = [casing_start, casing_end, casing_left,
+                           casing_right, casing_bottom, casing_top]
+    target_cells = [li_target_cell, cu_cell_1, water_cell, cu_cell_2,
+                    vac_cell_1, graphite_cell, vac_cell_2, ti_cell]
+    tbm_cells = [c for c in all_cells
+                 if c not in target_cells and c is not room_cell]
+    tbm_balance_tallies = make_tbm_tallies(
+        room_cell, casing_cell, tbm_cells, tbm_casing_surfaces)
 
     tallies = openmc.Tallies([
         tally, flux_tally,
-        tbm_incident_tally, tbm_inner_flux_tally,
-        tbm_heating_tally, tbm_leakage_tally,
+        tbm_inner_flux_tally, tbm_heating_tally,
+        *tbm_balance_tallies,
     ])
 
     # ── Assemble model ────────────────────────────────────────────────────────
@@ -394,10 +392,8 @@ def extract_qois(statepoint_file, qoi_names):
     _tally_map = {
         'tritium_production_rate': 'tritium_production',
         'total_neutron_flux':      'total_neutron_flux',
-        'tbm_incident_flux':       'tbm_incident_flux',
         'tbm_inner_flux':          'tbm_inner_flux',
         'tbm_heating':             'tbm_heating',
-        'tbm_neutron_leakage':     'tbm_neutron_leakage',
     }
 
     results = {}
@@ -407,8 +403,19 @@ def extract_qois(statepoint_file, qoi_names):
             results['k_eff'] = float(k_combined.n)
             print(f"  k_eff = {k_combined}")
 
+        tbm_values = {}
+        if any(q in TBM_QOIS for q in qoi_names):
+            try:
+                tbm_values = tbm_qois_from_statepoint(sp)
+            except Exception as exc:
+                print(f"  Warning: could not extract TBM balance QoIs: {exc}")
+
         for qoi in qoi_names:
             if qoi == 'k_eff':
+                continue
+            if qoi in TBM_QOIS:
+                results[qoi] = tbm_values.get(qoi, 0.0)
+                print(f"  {qoi} = {results[qoi]:.4e}")
                 continue
             tally_name = _tally_map.get(qoi)
             if tally_name is None:
@@ -440,6 +447,41 @@ def save_results_csv(results, output_file):
 # ---------------------------------------------------------------------------
 # Helper
 # ---------------------------------------------------------------------------
+
+def resolve_seeds(config):
+    """
+    Return ``(openmc_seed, pebble_seed)`` for this run.
+
+    ``simulation.seed`` (default 1) seeds OpenMC transport;
+    ``geometry.pebble_seed`` seeds pebble packing and defaults to the OpenMC
+    seed.  In a UQ campaign the encoder writes both per run.
+    """
+    seed = int(config.get('simulation', {}).get('seed', 1))
+    pebble_seed = config.get('geometry', {}).get('pebble_seed')
+    pebble_seed = seed if pebble_seed is None else int(pebble_seed)
+    return seed, pebble_seed
+
+
+def _pack_spheres_seeded(openmc, region, radius, pf, seed):
+    """
+    Call ``openmc.model.pack_spheres`` reproducibly.
+
+    Newer OpenMC accepts ``seed=`` (passed to Python's ``random``); older
+    versions do not, so the global ``random`` and ``numpy.random`` states are
+    seeded as well.
+    """
+    import inspect
+    import random
+
+    import numpy as np
+
+    random.seed(seed)
+    np.random.seed(seed % 2**32)
+    kwargs = dict(region=region, radius=radius, pf=pf)
+    if 'seed' in inspect.signature(openmc.model.pack_spheres).parameters:
+        kwargs['seed'] = seed
+    return openmc.model.pack_spheres(**kwargs)
+
 
 def _get_mean(value):
     """
@@ -499,6 +541,9 @@ def main():
     # Extract QoIs
     qoi_names = config.get('output', {}).get('qoi', ['k_eff'])
     results = extract_qois(statepoint_file, qoi_names)
+
+    # Record the seeds actually used (decoded and stored by EasyVVUQ)
+    results['openmc_seed'], results['pebble_seed'] = resolve_seeds(config)
 
     # Write CSV for EasyVVUQ decoder
     results_file = config.get('output', {}).get('results_file', 'results.csv')

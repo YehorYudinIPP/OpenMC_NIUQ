@@ -123,10 +123,17 @@ def main(results_file, config_file=None, output_dir=None):
 
     # Build a distributions-like dict.  Only the keys (parameter names and
     # their order) are used by the plotting routines.
+    config, param_specs = None, None
     if config_file is not None:
         print(f" >> Loading campaign config from: {config_file}")
         config = load_pickle(config_file)
         distributions = _distributions_from_config(config)
+        qois = config.get('output', {}).get('qoi', qois)
+        try:
+            from easyvvuq_openmc import discover_uncertain_parameters
+            param_specs = discover_uncertain_parameters(config)
+        except ImportError as exc:
+            print(f"  ! Parameter table skipped: {exc}")
     else:
         distributions = {name: None for name in _DEFAULT_PARAM_NAMES}
 
@@ -134,6 +141,7 @@ def main(results_file, config_file=None, output_dir=None):
     saved = visualise_results(
         results, qois, distributions,
         output_dir=output_dir, timestamp=timestamp,
+        param_specs=param_specs, config=config,
     )
 
     print(f"\n >> Done. {len(saved)} plot(s) saved.")

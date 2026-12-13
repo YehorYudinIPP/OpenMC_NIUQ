@@ -49,10 +49,11 @@ geometry:
     mean: 0.10                  # cm – nominal pebble radius
     relative_stdev: 0.05
     pdf: normal
-  packing_fraction: 0.30                    # nominal random packing fraction
-    # mean: 0.30                  # nominal random packing fraction
-    # relative_stdev: 0.05
-    # pdf: uniform
+  packing_fraction:
+    mean: 0.30                  # nominal random packing fraction
+    relative_stdev: 0.05
+    pdf: uniform
+  pebble_seed: null             # pack_spheres seed; null -> simulation.seed (set per run in a campaign)
 
 # ── Materials ─────────────────────────────────────────────────────────────────
 materials:
@@ -62,17 +63,23 @@ materials:
       mean: 3.43
       relative_stdev: 0.02
       pdf: normal
-    li6_enrichment: 7.5           # at% Li-6 in lithium
-      # mean: 7.5                 # natural abundance
-      # relative_stdev: 0.05
-      # pdf: normal
+    li6_enrichment:             # Li-6 enrichment, wt% of Li (openmc enrichment_type='wo')
+      mean: 7.5
+      relative_stdev: 0.05
+      pdf: normal
 
 # ── Simulation settings ───────────────────────────────────────────────────────
 simulation:
   run_mode: fixed_source        # neutron irradiation experiment
   particles: 10000              # neutron histories per batch
   batches:   100
-  seed:      1
+  seed:      1                  # OpenMC seed for standalone runs (overridden per run in a campaign)
+  # Per-run seeding inside a UQ campaign: every run gets its own OpenMC
+  # transport seed and pebble-packing seed, derived reproducibly from
+  # master_seed and the run index.  null -> a random master seed is drawn
+  # and recorded in the campaign log and seeds CSV.
+  seed_mode:   per_run          # 'per_run' or 'fixed' (all runs use 'seed')
+  master_seed: null
   output_directory: results/
 
 # ── Output / QoI ─────────────────────────────────────────────────────────────
@@ -81,8 +88,13 @@ output:
   qoi:
     - tritium_production_rate   # T nuclei produced per source neutron (TBR)
     - total_neutron_flux        # total neutron flux intensity (n/cm²/s per source neutron)
-    - tbm_incident_flux         # neutron current incident on TBM casing surfaces
+    - tbm_incident_flux         # neutrons entering the TBM box (room -> casing crossings, per source n)
     - tbm_inner_flux            # neutron flux inside the TBM (Li2TiO3 ceramic)
     - tbm_heating               # nuclear heating in TBM ceramic (eV/source neutron)
-    - tbm_neutron_leakage       # neutron leakage current from TBM casing surfaces
+    - tbm_neutron_leakage       # neutrons leaving the TBM box (casing -> room crossings, per source n)
+    - tbm_absorption            # absorption reactions in all TBM cells (per source n)
+    - tbm_neutron_multiplication  # extra neutrons from (n,2n)/(n,3n)/(n,4n) in the TBM
+    - tbm_net_inflow            # incident - leakage
+    - tbm_balance_residual      # net_inflow - (absorption - multiplication); ~0
+    - tbm_neutron_residence_time  # mean time a source n spends in the TBM [s]; x source rate = inventory
 
