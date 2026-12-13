@@ -29,6 +29,7 @@ import numpy as np
 import yaml
 
 from openmc_model_run import build_openmc_model
+from tbm_tallies import tbm_qois_from_statepoint
 
 
 def _outer_casing_surfaces(casing_cell, inner_cell):
@@ -94,10 +95,9 @@ def report(sp_path, faces):
             t = sp.get_tally(name=name)
             return t.mean.ravel(), t.std_dev.ravel()
 
-        print("\n=== Production QoIs (as written to results.csv) ===")
-        for n in ('tbm_incident_flux', 'tbm_neutron_leakage'):
-            m, s = vals(n)
-            print(f"  {n:22s} sum = {m.sum():+.5e}  (per-bin: {np.array2string(m, precision=3)})")
+        print("\n=== Production TBM QoIs (as written to results.csv) ===")
+        for name, value in tbm_qois_from_statepoint(sp).items():
+            print(f"  {name:28s} {value:+.5e}")
 
         print("\n=== A: net current per infinite casing plane (sign = along +normal) ===")
         mA, sA = vals('diag_A_net_current_infinite_planes')
@@ -115,12 +115,15 @@ def report(sp_path, faces):
               f"net absorbed/removed in TBM = {J_in - J_out:.5e}")
 
         print("\n=== C: whole-domain neutron balance (per source neutron) ===")
+        # Vacuum walls are only crossed outwards: one sign per wall bin.
         mE, _ = vals('diag_C_escape_vacuum_walls')
         mAbs, _ = vals('diag_C_total_absorption')
-        print(f"  escape through vacuum walls : {mE.sum():.5f}")
+        escape = np.abs(mE).sum()
+        print(f"  escape through vacuum walls : {escape:.5f}  "
+              f"(OpenMC leakage fraction: {float(sp.global_tallies['mean'][-1]):.5f})")
         print(f"  total absorption            : {mAbs.sum():.5f}")
-        print(f"  escape + absorption         : {mE.sum() + mAbs.sum():.5f}  "
-              "(≈1 expected; (n,2n)/(n,3n) can push it above 1)")
+        print(f"  escape + absorption         : {escape + mAbs.sum():.5f}  "
+              "(= 1 + net (n,xn) multiplication in the whole domain)")
 
 
 def main():

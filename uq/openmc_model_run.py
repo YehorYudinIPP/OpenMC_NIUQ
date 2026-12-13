@@ -414,7 +414,7 @@ def extract_qois(statepoint_file, qoi_names):
             if qoi == 'k_eff':
                 continue
             if qoi in TBM_QOIS:
-                results[qoi] = tbm_values.get(qoi, 0.0)
+                results[qoi] = tbm_values.get(qoi, float('nan'))
                 print(f"  {qoi} = {results[qoi]:.4e}")
                 continue
             tally_name = _tally_map.get(qoi)
@@ -422,14 +422,16 @@ def extract_qois(statepoint_file, qoi_names):
                 print(f"  Warning: unknown QoI '{qoi}' – skipping.")
                 continue
             try:
+                # Sum of the tally means over all filter bins.  Read the
+                # array directly: get_pandas_dataframe() fails with pandas 3.
                 tally = sp.get_tally(name=tally_name)
-                df = tally.get_pandas_dataframe()
-                value = float(df['mean'].sum())
+                value = float(tally.mean.sum())
                 results[qoi] = value
                 print(f"  {qoi} = {value:.4e}")
             except Exception as exc:
-                print(f"  Warning: could not extract {qoi}: {exc}")
-                results[qoi] = 0.0
+                # NaN, not 0.0: a failed extraction must not look like a result
+                print(f"  ERROR: could not extract {qoi}: {exc}")
+                results[qoi] = float('nan')
 
     return results
 
