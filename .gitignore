@@ -22,6 +22,7 @@ openmc_simulation_n*.h5
 
 ### EasyVVUQ campaign directories ###
 openmc_campaign_*/
+seed_replicates_2*/
 run_dir/
 *.pickle
 
@@ -34,3 +35,4 @@ analysis_results_openmc_uq*.pickle
 
 ### Log files ###
 openmc_uq_campaign*.log
+seed_replicates_launch*.log

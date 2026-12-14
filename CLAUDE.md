@@ -20,6 +20,7 @@ uq/                                   run everything from here (relative paths!)
   openmc_model_run.py                 build_openmc_model(config) → run → extract_qois → results.csv
   tbm_tallies.py                      TBM balance tallies + QoI extraction (shared definition)
   diagnose_tbm_currents.py            one-off check: old vs new currents, whole-domain balance
+  seed_replicates.py                  N runs at nominal inputs, independent seeds -> noise estimate
   openmc_model_run_graphite_liner*.py TBM-liner variants: NOT used (see pitfalls), old tallies
   easyvvuq_openmc.py                  campaign driver (discover params → sampler → run → analyse → plots)
   parametric_model_builder.py         params-only spec overlay (uq_parameters.yaml); NOT wired into the driver
@@ -44,6 +45,7 @@ tests/                                pytest, no OpenMC needed (233 pass in cond
 cd uq
 python openmc_model_run.py --config config/model_config.yaml       # single run (needs OpenMC + nuclear data)
 python diagnose_tbm_currents.py --config config/model_config.yaml --particles 20000 --batches 20
+python seed_replicates.py -n 8 --vary both --particles 400000 --n-workers 2   # compound noise estimate
 python easyvvuq_openmc.py --config config/model_config.yaml --uq-scheme pce --p-order 2
 python easyvvuq_openmc.py --uq-scheme qmc --n-samples 256
 python easyvvuq_openmc.py --n-workers 4 --uq-scheme pce --p-order 1   # 4 runs at a time, cores//4 OpenMP threads each
@@ -181,6 +183,43 @@ inner air). All values per source neutron.
   1e6 histories/run): every QoI noise-dominated (fractions 0.6-1.1); TBR MC
   rel. err 15.6%. For ~2.5% on TBR use ~40x histories (e.g. particles
   400000 x batches 100): ~35-50 min for 32 runs on this 22-core machine.
+
+## Seed-replicate noise studies (`uq/seed_replicates.py`)
+
+> Provenance: 2026-12-14T14:06:44+01:00 · based on commit 38bd64d (38bd64d91978fae8421c063e18004219149c543f) · source agent: Claude Code (VS Code extension), model claude-opus-5-5, session 4540bad0-64a9-45c7-a078-b168e164be54
+
+- N runs at the nominal inputs (all uncertain params at their mean),
+  independent seeds from `derive_run_seeds(master_seed, i)`. `--vary both`
+  (default) = **compound statistical noise** (MC transport + pebble
+  packing), the noise a per-run-seeded campaign contains; `openmc` = fixed
+  pebble layout (pure MC noise); `pebble` = fixed transport seed.
+- Output dir `uq/seed_replicates_<ts>_<rand>/` (UID = basename):
+  `run_<i>/`, `replicate_runs_<uid>.csv` (rewritten after each run),
+  `compound_noise_<uid>.csv` (`estimate_type` column; replicate std with
+  chi-square 95 % CI, RMS internal MC std, variance ratio, excess std),
+  `provenance_<uid>.json` (study_type, estimate_type, nominal_inputs, seeds),
+  `model_config_<uid>.yaml`.
+- Excess std = sqrt(max(replicate var - mean internal var, 0)): pebble
+  packing + internal-error underestimation (bin correlations). With 8
+  replicates sigma is known to ~[0.66, 2.0]x only (chi-square, 7 dof).
+- Replicate std is valid also for net inflow / balance residual, where the
+  internal std is only an upper bound.
+- Use: N in Var Y = V_param + N for the campaign at the SAME history count;
+  only the MC part scales 1/histories, the packing part does not.
+- 2026-12-14 compound-noise study `uq/seed_replicates_20261214_140423_dr_p91un`
+  (8 replicates, 4e7 histories/run, --vary both, ~2.7 min/run at 2x11
+  threads). Replicate rel. std: total flux 0.009%, incident/leakage/
+  absorption/multiplication/inner flux/heating 0.4-0.5%, net inflow 5.1%
+  (internal upper bound 31% -> var ~36x too big), TBR 10%, residence time
+  15%. Variance ratio replicate/internal ~1 (0.33-1.3, consistent with 1 at
+  95 % for 7 dof: [0.24, 2.29]) except residence time 3.1 (internal std of
+  the summed-bin estimate underestimates). No detectable pebble-packing
+  excess. **TBR does not follow 1/sqrt(N)**: 15.6% at 1e6 -> 9-10% at 4e7
+  (expected 2.5%); per-run std 6e-9..4.6e-8 tracks the value (run with the
+  lowest TBR has the lowest std) = heavy-tailed scores undersampled; the
+  1e6 errors and the 1e6 TBR mean (1.9e-7 vs 2.8e-7 here) were biased low.
+  TBR/residence time need variance reduction (source biasing towards the
+  TBM, weight windows), not only more histories.
 
 ## Outputs of a campaign (all gitignored)
 
