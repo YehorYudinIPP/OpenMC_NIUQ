@@ -99,32 +99,42 @@ def make_tbm_tallies(room_cell, casing_cell, tbm_cells, casing_faces):
     return [incident, leakage, reactions, residence]
 
 
-def tbm_qois_from_statepoint(sp):
+def tbm_qois_with_std(sp):
     """
-    Compute all TBM_QOIS from an open ``openmc.StatePoint``.
+    Compute all TBM_QOIS and their per-run Monte Carlo standard deviations
+    from an open ``openmc.StatePoint``.
+
+    Bin errors are combined in quadrature (bins treated as independent; see
+    ``util/mc_error.py``).
 
     Returns
     -------
-    dict[str, float]
+    tuple[dict[str, float], dict[str, float]]
+        (values, standard deviations), keyed by QoI name.
     """
     import numpy as np
 
     def _partial_current(name):
         # one sign per (cell-from, cell-to, face) bin -> abs per bin, then sum
-        return float(np.abs(sp.get_tally(name=name).mean).sum())
+        t = sp.get_tally(name=name)
+        return float(np.abs(t.mean).sum()), quadrature(t.std_dev)
 
-    j_in = _partial_current('tbm_incident_flux')
-    j_out = _partial_current('tbm_neutron_leakage')
+    j_in, s_in = _partial_current('tbm_incident_flux')
+    j_out, s_out = _partial_current('tbm_neutron_leakage')
 
     rx = sp.get_tally(name='tbm_reactions')
     absorption = float(rx.get_values(scores=['absorption']).sum())
+    s_abs = quadrature(rx.get_values(scores=['absorption'], value='std_dev'))
     multiplication = float(sum(
         extra * rx.get_values(scores=[score]).sum()
         for score, extra in _NXN_EXTRA.items()))
+    s_mult = quadrature(*(extra * rx.get_values(scores=[score], value='std_dev')
+                     for score, extra in _NXN_EXTRA.items()))
 
-    residence = float(sp.get_tally(name='tbm_residence_time').mean.sum())
+    res = sp.get_tally(name='tbm_residence_time')
+    residence, s_res = float(res.mean.sum()), quadrature(res.std_dev)
 
-    return {
+    values = {
         'tbm_incident_flux': j_in,
         'tbm_neutron_leakage': j_out,
         'tbm_absorption': absorption,
@@ -133,3 +143,30 @@ def tbm_qois_from_statepoint(sp):
         'tbm_balance_residual': (j_in - j_out) - (absorption - multiplication),
         'tbm_neutron_residence_time': residence,
     }
+    stds = {
+        'tbm_incident_flux': s_in,
+        'tbm_neutron_leakage': s_out,
+        'tbm_absorption': s_abs,
+        'tbm_neutron_multiplication': s_mult,
+        'tbm_net_inflow': quadrature(s_in, s_out),
+        'tbm_balance_residual': quadrature(s_in, s_out, s_abs, s_mult),
+        'tbm_neutron_residence_time': s_res,
+    }
+    return values, stds
+
+
+def quadrature(*stds):
+    """sqrt(sum of squares) of scalars or arrays (independence assumption)."""
+    import numpy as np
+    return float(np.sqrt(sum(float(np.sum(np.square(s))) for s in stds)))
+
+
+def tbm_qois_from_statepoint(sp):
+    """
+    Compute all TBM_QOIS from an open ``openmc.StatePoint``.
+
+    Returns
+    -------
+    dict[str, float]
+    """
+    return tbm_qois_with_std(sp)[0]

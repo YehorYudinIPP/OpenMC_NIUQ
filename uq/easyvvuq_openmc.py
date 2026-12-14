@@ -194,6 +194,7 @@ if parent_dir not in sys.path:
 # ── Local imports ─────────────────────────────────────────────────────────────
 from util.Encoder import AdvancedYAMLEncoder
 from util.provenance import campaign_uid, save_campaign_provenance
+from util.mc_error import NOISE_WARNING_FRACTION, mc_std_columns, noise_summary
 from util.seeding import SEED_COLUMNS, draw_master_seed
 from util.utils import (
     add_timestamp_to_filename,
@@ -479,11 +480,12 @@ def prepare_uq_campaign(config, config_file, fixed_params=None, uq_params=None,
 
     # ── Decoder ───────────────────────────────────────────────────────────────
     results_file = config.get('output', {}).get('results_file', 'results.csv')
-    # Seeds are decoded too, so they are stored with each run in the campaign
-    # DB and the run table; the analysis only uses ``qois``.
+    # Seeds and per-run MC errors are decoded too, so they are stored with
+    # each run in the campaign DB and the run table; the analysis only uses
+    # ``qois``.
     decoder = uq.decoders.SimpleCSV(
         target_filename=results_file,
-        output_columns=list(qois) + list(SEED_COLUMNS),
+        output_columns=list(qois) + mc_std_columns(qois) + list(SEED_COLUMNS),
     )
     logger.info("Decoder prepared for QoIs: %s", qois)
 
@@ -564,6 +566,37 @@ def _flatten_column(col):
         return col
     parts = [str(x) for x in col if x not in ('', 0)]
     return '_'.join(parts) if parts else str(col[0])
+
+
+def save_mc_noise_summary(run_table, campaign, qois):
+    """
+    Write ``<campaign_dir>/mc_noise_summary_<campaign_uid>.csv`` from the
+    per-run table and log QoIs whose run-to-run spread is mostly Monte Carlo
+    noise.  Returns the file path, or None when the run table is missing.
+    """
+    import pandas as pd
+    if not run_table or not os.path.exists(run_table):
+        return None
+    summary = noise_summary(pd.read_csv(run_table), qois)
+    path = os.path.join(campaign.campaign_dir,
+                        f"mc_noise_summary_{campaign_uid(campaign)}.csv")
+    summary.to_csv(path, index=False)
+    logger.info("Per-run Monte Carlo error vs ensemble spread:")
+    for row in summary.itertuples():
+        if row.noise_variance_fraction != row.noise_variance_fraction:  # NaN
+            share = "  n/a (MC std is an upper bound)"
+        else:
+            share = f"{row.noise_variance_fraction:5.2f}"
+            if row.noise_variance_fraction > NOISE_WARNING_FRACTION:
+                share += "  <-- noise-dominated"
+        logger.info("  %-28s median MC rel. err %7.2f%%, MC share of variance %s",
+                    row.qoi, 100 * row.median_mc_rel_err, share)
+    noisy = summary.loc[summary.noise_variance_fraction > NOISE_WARNING_FRACTION, 'qoi']
+    if len(noisy):
+        logger.warning("Sobol indices are unreliable for noise-dominated QoIs %s; "
+                       "increase simulation.particles / batches.", list(noisy))
+    logger.info("MC noise summary saved to: %s", path)
+    return path
 
 
 def save_run_table(campaign):
@@ -950,6 +983,7 @@ def perform_uq_openmc(config_file=None, fixed_params=None, uq_params=None,
         campaign = run_uq_campaign(campaign, exec_params=exec_params)
         campaign.campaign_db.dump()
         run_table = save_run_table(campaign)
+        noise_file = save_mc_noise_summary(run_table, campaign, qois)
 
         # ── Analyse ──────────────────────────────────────────────────────────
         results = analyse_uq_results(
@@ -980,6 +1014,7 @@ def perform_uq_openmc(config_file=None, fixed_params=None, uq_params=None,
 
     outputs.update({
         'run_table': run_table,
+        'mc_noise_summary': noise_file,
         'plots_dir': plot_dir,
         'log_file': os.path.abspath(log_file),
         'campaign_config_cwd': os.path.abspath(cfg_file),

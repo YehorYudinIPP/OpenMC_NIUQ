@@ -19,7 +19,8 @@ import sys
 
 import yaml
 
-from tbm_tallies import TBM_QOIS, make_tbm_tallies, tbm_qois_from_statepoint
+from tbm_tallies import TBM_QOIS, make_tbm_tallies, quadrature, tbm_qois_with_std
+from util.mc_error import MC_STD_SUFFIX
 
 
 # ---------------------------------------------------------------------------
@@ -384,7 +385,8 @@ def extract_qois(statepoint_file, qoi_names):
     Returns
     -------
     dict
-        Mapping from QoI name to value.
+        Mapping from QoI name to value, plus ``<qoi>_mc_std``: the run's
+        1-sigma Monte Carlo uncertainty of that QoI (see util/mc_error.py).
     """
     import openmc
 
@@ -403,19 +405,20 @@ def extract_qois(statepoint_file, qoi_names):
             results['k_eff'] = float(k_combined.n)
             print(f"  k_eff = {k_combined}")
 
-        tbm_values = {}
+        tbm_values, tbm_stds = {}, {}
         if any(q in TBM_QOIS for q in qoi_names):
             try:
-                tbm_values = tbm_qois_from_statepoint(sp)
+                tbm_values, tbm_stds = tbm_qois_with_std(sp)
             except Exception as exc:
-                print(f"  Warning: could not extract TBM balance QoIs: {exc}")
+                print(f"  ERROR: could not extract TBM balance QoIs: {exc}")
 
         for qoi in qoi_names:
             if qoi == 'k_eff':
                 continue
             if qoi in TBM_QOIS:
                 results[qoi] = tbm_values.get(qoi, float('nan'))
-                print(f"  {qoi} = {results[qoi]:.4e}")
+                results[qoi + MC_STD_SUFFIX] = tbm_stds.get(qoi, float('nan'))
+                _print_qoi(qoi, results)
                 continue
             tally_name = _tally_map.get(qoi)
             if tally_name is None:
@@ -425,15 +428,23 @@ def extract_qois(statepoint_file, qoi_names):
                 # Sum of the tally means over all filter bins.  Read the
                 # array directly: get_pandas_dataframe() fails with pandas 3.
                 tally = sp.get_tally(name=tally_name)
-                value = float(tally.mean.sum())
-                results[qoi] = value
-                print(f"  {qoi} = {value:.4e}")
+                results[qoi] = float(tally.mean.sum())
+                # exact for single-bin tallies (all current ones)
+                results[qoi + MC_STD_SUFFIX] = quadrature(tally.std_dev)
+                _print_qoi(qoi, results)
             except Exception as exc:
                 # NaN, not 0.0: a failed extraction must not look like a result
                 print(f"  ERROR: could not extract {qoi}: {exc}")
                 results[qoi] = float('nan')
+                results[qoi + MC_STD_SUFFIX] = float('nan')
 
     return results
+
+
+def _print_qoi(qoi, results):
+    value, std = results[qoi], results.get(qoi + MC_STD_SUFFIX, float('nan'))
+    rel = abs(std / value) * 100 if value else float('nan')
+    print(f"  {qoi} = {value:.4e} ± {std:.2e} (MC, {rel:.1f}%)")
 
 
 def save_results_csv(results, output_file):

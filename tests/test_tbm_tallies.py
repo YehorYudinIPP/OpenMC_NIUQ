@@ -40,13 +40,17 @@ def stub_openmc(monkeypatch):
 
 
 class _SpTally:
-    def __init__(self, mean, scores=None):
+    """Stub tally; std_dev defaults to 10% of |mean| per bin."""
+
+    def __init__(self, mean, scores=None, std_dev=None):
         self.mean = np.asarray(mean, dtype=float)
+        self.std_dev = (0.1 * np.abs(self.mean) if std_dev is None
+                        else np.asarray(std_dev, dtype=float))
         self._scores = scores or []
 
-    def get_values(self, scores):
+    def get_values(self, scores, value='mean'):
         idx = [self._scores.index(s) for s in scores]
-        return self.mean[..., idx]
+        return getattr(self, value)[..., idx]
 
 
 class _StatePoint:
@@ -140,7 +144,7 @@ class TestTbmQoisFromStatepoint:
 def test_model_script_uses_shared_tallies():
     import openmc_model_run as mod
     assert mod.make_tbm_tallies is tbm_tallies.make_tbm_tallies
-    assert mod.tbm_qois_from_statepoint is tbm_tallies.tbm_qois_from_statepoint
+    assert mod.tbm_qois_with_std is tbm_tallies.tbm_qois_with_std
 
 
 @pytest.mark.parametrize('cfg', ['model_config.yaml', 'model_config_monoblock.yaml'])

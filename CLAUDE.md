@@ -32,7 +32,7 @@ uq/                                   run everything from here (relative paths!)
   config/model_config.yaml            base model, 5 uncertain params, per-run seeding
   config/model_config_monoblock.yaml  monoblock fill
 slurm/archer2_openmc_uq.sh            ARCHER2 1-node, QCG-PJ + Spack OpenMC
-tests/                                pytest, no OpenMC needed (223 pass in conda env openmc-env)
+tests/                                pytest, no OpenMC needed (233 pass in conda env openmc-env)
   test_tbm_tallies.py                 tally definitions + balance arithmetic (stub openmc)
   test_seeding_and_outputs.py         seeding, encoder, run table, units, labels, parameter table
   test_provenance.py                  provenance record, campaign UID uniqueness
@@ -160,6 +160,27 @@ inner air). All values per source neutron.
 - In `spack` exec mode the OpenMC/nuclear-data fields describe the
   orchestrator env, not the Spack env running the samples (that is in
   `execution`).
+
+## Per-run Monte Carlo errors (`uq/util/mc_error.py`)
+
+> Provenance: 2026-12-14T12:04:15+01:00 · based on commit 5e286ab (5e286abf729f98ace01da4ecf15e30658a238ff5) · source agent: Claude Code (VS Code extension), model claude-opus-5-5, session 4540bad0-64a9-45c7-a078-b168e164be54
+
+- Every run writes `<qoi>_mc_std` (1-sigma MC error, same units) next to each
+  QoI in `results.csv`; decoded into the campaign DB and
+  `campaign_runs_<uid>.csv`, not used by the PCE analysis.
+- Method per QoI (`std_method`): TBR, total flux, inner flux, heating =
+  exact (single bin); TBM incident/leakage/absorption/multiplication/
+  residence time = bins combined in quadrature (independence assumed, likely
+  a lower estimate); net inflow and balance residual = upper bound (in/out
+  strongly correlated; the independent estimate is ~50x the real spread).
+- After collation: `mc_noise_summary_<uid>.csv` in the campaign dir
+  (ensemble mean/std, median and max MC rel. error, noise_variance_fraction =
+  mean MC variance / ensemble variance; ~1 = spread is noise, NaN for upper
+  bounds). The log flags fraction > 0.25 as noise-dominated.
+- 2026-12-14 verification campaign (`uq/openmc_campaign_20261214_115951_q9hqjmu7`,
+  1e6 histories/run): every QoI noise-dominated (fractions 0.6-1.1); TBR MC
+  rel. err 15.6%. For ~2.5% on TBR use ~40x histories (e.g. particles
+  400000 x batches 100): ~35-50 min for 32 runs on this 22-core machine.
 
 ## Outputs of a campaign (all gitignored)
 
