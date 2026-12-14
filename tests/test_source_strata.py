@@ -118,11 +118,28 @@ def test_source_disk_radius():
         m.source_disk(cfg)
 
 
-def test_strata_refuse_disk():
+def test_disk_strata_partition_disk():
     cfg = _cfg()
     cfg['simulation']['source_shape'] = 'disk'
-    with pytest.raises(NotImplementedError):
-        m.source_strata(cfg)
+    near, far = m.source_strata(cfg)
+    assert near['probability'] + far['probability'] == pytest.approx(1.0)
+    (r0, r1, p0, p1, z0, z1), = near['sectors']
+    assert (r0, r1) == (27.0, 49.0)
+    assert (p0 + p1) / 2 == pytest.approx(-np.pi / 2)            # centred on the TBM
+    assert (p1 - p0) * 42.0 == pytest.approx(30.0)               # +-15 cm arc at r = 42
+    assert near['probability'] == pytest.approx(
+        m.sector_area(27, 49, 0, 30 / 42) / (np.pi * 49 ** 2))
+    assert len(far['sectors']) == 2                               # inner disk + rest of annulus
+    total = sum(m.sector_area(a, b, p, q) for a, b, p, q, _, _ in near['sectors'] + far['sectors'])
+    assert total == pytest.approx(np.pi * 49 ** 2)
+
+
+def test_disk_strata_outer_ring_when_sector_inside():
+    cfg = _cfg(half_width=5.0)
+    cfg['simulation']['source_shape'] = 'disk'
+    near, far = m.source_strata(cfg)
+    assert near['sectors'][0][:2] == (37.0, 47.0)
+    assert len(far['sectors']) == 3
 
 
 class _Tally:
@@ -145,3 +162,16 @@ def test_local_tbr():
 def test_local_tbr_failure_is_nan():
     r = m.local_tbr(_SP(), {'tbm_incident_flux': 2.0e-3}, {})
     assert np.isnan(r['tbr_local']) and np.isnan(r['tbr_local_mc_std'])
+
+
+def test_combine_strata_ratio_qoi_recomputed():
+    r1 = {'tritium_production_rate': 4.0, 'tritium_production_rate_mc_std': 0.0,
+          'tbm_incident_flux': 2.0, 'tbm_incident_flux_mc_std': 0.0, 'tbr_local': 2.0}
+    r2 = {'tritium_production_rate': 1.0, 'tritium_production_rate_mc_std': 0.0,
+          'tbm_incident_flux': 4.0, 'tbm_incident_flux_mc_std': 0.0, 'tbr_local': 0.25}
+    qs = ['tritium_production_rate', 'tbm_incident_flux', 'tbr_local']
+    c = m.combine_strata([(0.5, r1), (0.5, r2)], qs)
+    assert c['tbr_local'] == pytest.approx(2.5 / 3.0)      # ratio of sums, not sum of ratios
+    assert 'tbr_local' not in [r['qoi'] for r in m.strata_diagnostics(
+        [{'name': 'near', 'probability': .5, 'fraction': .5},
+         {'name': 'far', 'probability': .5, 'fraction': .5}], [r1, r2], 100, qs)]

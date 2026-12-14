@@ -71,7 +71,7 @@ materials:
 # ── Simulation settings ───────────────────────────────────────────────────────
 simulation:
   run_mode: fixed_source        # neutron irradiation experiment
-  particles: 10000              # neutron histories per batch
+  particles: 200000             # neutron histories per batch (2e7 per run; with strata ~4.7e7 unbiased-equivalent for TBR)
   batches:   100
   seed:      1                  # OpenMC seed for standalone runs (overridden per run in a campaign)
   # Per-run seeding inside a UQ campaign: every run gets its own OpenMC
@@ -91,10 +91,14 @@ simulation:
   # a separate OpenMC run (stratum_<name>/) with near_fraction resp.
   # 1-near_fraction of the histories, combined as sum_k p_k Q_k.
   # strata_diagnostics.csv gives the optimal near_fraction per QoI.
+  # Disk source: NEAR = annular sector r in [r_c-h, r_c+h], phi_c +- h/r_c
+  # around the TBM (r_c = 42 cm), 7.9 % of the wheel, ~80 % of the TBM signal.
+  # Measured 2026-12-14: optimal near_fraction 0.31-0.43 (TBR 0.39), variance
+  # gain 2.4x (TBR), 2.7x (incident/leakage), 1.7-1.9x (heating, inner flux).
   source_strata:
-    enabled: false
+    enabled: true
     half_width: 15.0
-    near_fraction: 0.5
+    near_fraction: 0.4
   output_directory: results/
 
 # ── Output / QoI ─────────────────────────────────────────────────────────────

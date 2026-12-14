@@ -195,6 +195,7 @@ if parent_dir not in sys.path:
 from util.Encoder import AdvancedYAMLEncoder
 from util.provenance import campaign_uid, save_campaign_provenance
 from util.mc_error import NOISE_WARNING_FRACTION, mc_std_columns, noise_summary
+from util.pce_noise import pce_noise_tables
 from util.seeding import SEED_COLUMNS, draw_master_seed
 from util.utils import (
     add_timestamp_to_filename,
@@ -599,6 +600,34 @@ def save_mc_noise_summary(run_table, campaign, qois):
     return path
 
 
+def save_pce_noise_decomposition(run_table, campaign, sampler, qois):
+    """
+    For quadrature PCE: write ``pce_noise_<uid>.csv`` (parametric vs MC
+    variance per QoI, PCE variance corrected for the noise in the
+    coefficients) and ``sobol_noise_corrected_<uid>.csv``.  Returns the two
+    paths, or None when not applicable (other samplers, no run table).
+    """
+    if not run_table or not os.path.exists(run_table):
+        return None
+    try:
+        summary, sobol = pce_noise_tables(sampler, run_table, qois)
+    except (ValueError, AttributeError, KeyError) as exc:
+        logger.info("No PCE noise decomposition: %s", exc)
+        return None
+    uid = campaign_uid(campaign)
+    p1 = os.path.join(campaign.campaign_dir, f"pce_noise_{uid}.csv")
+    p2 = os.path.join(campaign.campaign_dir, f"sobol_noise_corrected_{uid}.csv")
+    summary.to_csv(p1, index=False)
+    sobol.to_csv(p2, index=False)
+    logger.info("Parametric vs Monte Carlo uncertainty (PCE, noise bias removed):")
+    for r in summary.itertuples():
+        logger.info("  %-28s param %7.3f%%  MC/run %7.3f%%  eta %5.2f  noise share of PCE var %5.2f",
+                    r.qoi, 100 * r.param_rel_std, 100 * r.mc_rel_std_per_run,
+                    r.mc_share_single_run_eta, r.noise_share_of_pce_var)
+    logger.info("PCE noise decomposition saved to: %s, %s", p1, p2)
+    return p1, p2
+
+
 def save_run_table(campaign):
     """
     Save one row per run (run id, sampled inputs, seeds, QoIs) as
@@ -984,6 +1013,7 @@ def perform_uq_openmc(config_file=None, fixed_params=None, uq_params=None,
         campaign.campaign_db.dump()
         run_table = save_run_table(campaign)
         noise_file = save_mc_noise_summary(run_table, campaign, qois)
+        pce_noise_files = save_pce_noise_decomposition(run_table, campaign, sampler, qois)
 
         # ── Analyse ──────────────────────────────────────────────────────────
         results = analyse_uq_results(

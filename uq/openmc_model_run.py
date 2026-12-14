@@ -465,8 +465,8 @@ def source_strata(config):
     share of the histories spent on the stratum.  Combining the strata with
     ``combine_strata`` gives an unbiased estimate for any fraction.
     """
-    if source_shape(config) != 'square':
-        raise NotImplementedError("source_strata is implemented for source_shape 'square' only")
+    if source_shape(config) == 'disk':
+        return disk_source_strata(config)
     sc = config.get('simulation', {}).get('source_strata', {}) or {}
     geom_cfg = config.get('geometry', {})
     hw = float(sc.get('half_width', 15.0))
@@ -498,6 +498,81 @@ def source_strata(config):
     ]
 
 
+def sector_area(r0, r1, phi0, phi1):
+    """Area of the annular sector r0 <= r <= r1, phi0 <= phi <= phi1."""
+    return 0.5 * (phi1 - phi0) * (r1 ** 2 - r0 ** 2)
+
+
+def disk_source_strata(config):
+    """
+    Polar strata of the disk source (``source_shape: disk``).
+
+    NEAR = annular sector around the TBM footprint centre (r_c = |tbm_position_y|,
+    phi_c = direction of the TBM): r in [r_c - h, min(r_c + h, R)],
+    phi in phi_c +- h / r_c, with h = ``source_strata.half_width``.
+    FAR = the rest of the disk: inner disk r < r_c - h, the rest of the
+    annulus, and the outer ring r > r_c + h if inside the disk.  Each piece is
+    sampled uniformly in area (r ~ PowerLaw n=1, phi uniform), so the
+    strata are exact.  Same return format as ``source_strata`` with
+    ``sectors`` = list of (r0, r1, phi0, phi1, z0, z1) instead of ``boxes``.
+    """
+    sc = config.get('simulation', {}).get('source_strata', {}) or {}
+    geom_cfg = config.get('geometry', {})
+    h = float(sc.get('half_width', 15.0))
+    f_near = float(sc.get('near_fraction', 0.5))
+    if not 0.0 < f_near < 1.0:
+        raise ValueError(f"source_strata.near_fraction must be in (0, 1), got {f_near}")
+    R, z0, z1 = source_disk(config)
+    y_tbm = float(_get_mean(geom_cfg.get('tbm_position_y', -42.0)))
+    r_c = abs(y_tbm)
+    phi_c = float(np.arctan2(y_tbm, 0.0))
+    r0, r1 = max(0.0, r_c - h), min(R, r_c + h)
+    if r_c <= 0.0 or r0 >= r1:
+        raise ValueError("source_strata near sector does not fit in the source disk")
+    dphi = min(h / r_c, np.pi)
+    near = [(r0, r1, phi_c - dphi, phi_c + dphi, z0, z1)]
+    far = []
+    if r0 > 0.0:
+        far.append((0.0, r0, 0.0, 2.0 * np.pi, z0, z1))
+    if dphi < np.pi:
+        far.append((r0, r1, phi_c + dphi, phi_c + 2.0 * np.pi - dphi, z0, z1))
+    if r1 < R:
+        far.append((r1, R, 0.0, 2.0 * np.pi, z0, z1))
+
+    def area(secs):
+        return sum(sector_area(a, b, p, q) for a, b, p, q, _, _ in secs)
+
+    total = np.pi * R ** 2
+    return [
+        {'name': 'near', 'probability': area(near) / total, 'fraction': f_near, 'sectors': near},
+        {'name': 'far', 'probability': area(far) / total, 'fraction': 1.0 - f_near, 'sectors': far},
+    ]
+
+
+def make_sector_source(sectors):
+    """14.1 MeV isotropic source, uniform in area over disjoint annular *sectors*."""
+    import openmc
+    areas = [sector_area(a, b, p, q) for a, b, p, q, _, _ in sectors]
+    total = sum(areas)
+    energy = openmc.stats.Discrete([14.1e6], [1.0])
+    sources = []
+    for (r0, r1, p0, p1, z0, z1), a in zip(sectors, areas):
+        space = openmc.stats.CylindricalIndependent(
+            r=openmc.stats.PowerLaw(r0, r1, 1.0),
+            phi=openmc.stats.Uniform(p0, p1),
+            z=openmc.stats.Uniform(z0, z1))
+        sources.append(openmc.IndependentSource(space=space, energy=energy,
+                                                strength=a / total))
+    return sources[0] if len(sources) == 1 else sources
+
+
+def make_stratum_source(stratum):
+    """Source of one stratum (box pieces for the square, sectors for the disk)."""
+    if 'sectors' in stratum:
+        return make_sector_source(stratum['sectors'])
+    return make_source(stratum['boxes'])
+
+
 def stratum_seed(seed, index):
     """Independent OpenMC seed for stratum *index* of a run with seed *seed*."""
     ss = np.random.SeedSequence([int(seed), int(index)])
@@ -513,11 +588,34 @@ def combine_strata(strata_results, qoi_names):
     """
     combined = {}
     for q in qoi_names:
+        if q in NONLINEAR_QOIS:
+            continue
         vals = [(p, r.get(q, float('nan')), r.get(q + MC_STD_SUFFIX, float('nan')))
                 for p, r in strata_results]
         combined[q] = float(sum(p * v for p, v, _ in vals))
         combined[q + MC_STD_SUFFIX] = float(np.sqrt(sum((p * e) ** 2 for p, _, e in vals)))
+    if 'tbr_local' in qoi_names:
+        combined.update(ratio_qoi(combined, 'tritium_production_rate', 'tbm_incident_flux',
+                                  'tbr_local'))
     return combined
+
+
+# QoIs that are not linear in the source (ratios): recomputed from the
+# combined numerator and denominator, never summed over strata.
+NONLINEAR_QOIS = ('tbr_local',)
+
+
+def ratio_qoi(results, num, den, name):
+    """``name = num / den`` from *results*, MC std by the ratio rule (independent)."""
+    try:
+        a, ea = results[num], results[num + MC_STD_SUFFIX]
+        b, eb = results[den], results[den + MC_STD_SUFFIX]
+        value = a / b
+        std = abs(value) * float(np.hypot(ea / a, eb / b))
+    except (KeyError, ZeroDivisionError):
+        print(f"  ERROR: {name} needs {num} and {den} in output.qoi")
+        value = std = float('nan')
+    return {name: value, name + MC_STD_SUFFIX: std}
 
 
 def strata_diagnostics(strata, strata_results, histories, qoi_names):
@@ -529,6 +627,8 @@ def strata_diagnostics(strata, strata_results, histories, qoi_names):
     """
     rows = []
     for q in qoi_names:
+        if q in NONLINEAR_QOIS:
+            continue
         p = np.array([s['probability'] for s in strata])
         f = np.array([s['fraction'] for s in strata])
         n = f * histories
@@ -730,7 +830,7 @@ def run_stratified(model, config, qoi_names, statepoint_file):
     per_stratum, rows = [], []
     for k, st in enumerate(strata):
         cwd = f"stratum_{st['name']}"
-        model.settings.source = make_source(st['boxes'])
+        model.settings.source = make_stratum_source(st)
         model.settings.particles = max(1, int(round(particles * st['fraction'])))
         model.settings.seed = stratum_seed(seed, k)
         print(f"  Stratum {st['name']}: p = {st['probability']:.4f}, "

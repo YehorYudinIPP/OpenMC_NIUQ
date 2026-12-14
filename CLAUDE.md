@@ -263,6 +263,39 @@ inner air). All values per source neutron.
   (same master seed as `..._140423_dr_p91un`; all non-TBR columns identical
   to 7e-10).
 
+## PCE noise decomposition (`uq/util/pce_noise.py`) and campaign 2026-12-14 21:00
+
+> Provenance: 2026-12-14T21:22:40+01:00 · based on commit 17c9108 (+ uncommitted disk strata, util/pce_noise.py, config) · source agent: Claude Code (VS Code extension), model claude-opus-5-5, session 4540bad0-64a9-45c7-a078-b168e164be54
+
+- Quadrature PCE puts MC noise into every coefficient: Var(c_k) = sum_i
+  w_i^2 psi_k(x_i)^2 s2_i. `pce_noise_tables` removes it from the PCE
+  variance and Sobol indices; writes `pce_noise_<uid>.csv` (param_std,
+  mc_std_per_run = sqrt(sum_i w_i s2_i), eta, param/MC ratio) and
+  `sobol_noise_corrected_<uid>.csv`. Needs the sampler with `_weights`
+  (a sampler reloaded from campaign.db has none: rebuild it from
+  `model_config_<uid>.yaml` via define_parameter_distributions). Upper-bound
+  QoIs (net inflow, residual) -> NaN.
+- Disk strata are polar: NEAR = annular sector r 27-49 cm, phi_c +- 15/42
+  rad around the TBM (7.9 % of the wheel, ~80 % of the TBM signal); FAR =
+  inner disk + rest of annulus. Ratio QoIs (`tbr_local`) are recomputed from
+  the combined TBR and incident current, never summed over strata.
+- Campaign `uq/openmc_campaign_20261214_205948_dmtbie0t` (plots
+  `uq/plots_openmc_uq_20261214_205948/`): PCE p=1, 32 runs, wheel source,
+  strata near_fraction 0.4, 2e7 histories/run, 2 x 11 threads, 21 min.
+  Parametric rel. std (noise removed) vs MC per run: TBR 3.98e-6, 5.58 % vs
+  1.06 % (eta 0.035); tbr_local 1.78e-3, 5.48 % vs 1.11 %; heating 5.60 % vs
+  0.69 %; inner flux 5.36 % vs 0.64 %; incident/leakage 0.54 % vs 0.32 %
+  (eta 0.26); absorption 1.19 % vs 0.40 %; total flux 0.058 % vs 0.015 %;
+  (n,t)-only TBR 6.1 % vs 9.4 % (eta 0.70). Residence time not resolved.
+- TBR Sobol (corrected): packing fraction 0.85, density 0.14, graphite 0.01,
+  pebble radius 0, Li-6 enrichment 0 (H3 is fast Li-7 dominated; TBR ~ Li
+  mass ~ pf x rho). (n,t)-only: packing 0.53, enrichment 0.53, density 0.08.
+  Slide (old (n,t), seed 1, 1e6): density 0.41, enrichment 0.37, packing 0.19.
+  Incident/leakage: graphite thickness ~0.97. Inner flux: packing 0.99.
+- Old slide -> new TBR: 2.08e-7 x 1.34 (1e6 -> 4e7 histories, skewed
+  (n,t) undersampled) x 11.9 ((n,t) -> H3-production) x 1.20 (square ->
+  wheel source) = 3.98e-6.
+
 ## Outputs of a campaign (all gitignored)
 
 In the campaign dir `uq/openmc_campaign_<uid>/`: `campaign.db`, `runs/`,
