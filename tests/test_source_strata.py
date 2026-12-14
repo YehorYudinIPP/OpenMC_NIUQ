@@ -97,3 +97,51 @@ def test_source_strengths_sum_to_one():
     w = m.source_strengths(m.source_strata(_cfg())[1]['boxes'])
     assert sum(w) == pytest.approx(1.0)
     assert len(w) == 3 and all(x > 0 for x in w)
+
+
+# ── Wheel (disk) source and local TBR ────────────────────────────────────────
+
+def test_source_shape_default_and_validation():
+    assert m.source_shape({}) == 'square'               # old configs reproduce
+    assert m.source_shape({'simulation': {'source_shape': 'disk'}}) == 'disk'
+    with pytest.raises(ValueError):
+        m.source_shape({'simulation': {'source_shape': 'ring'}})
+
+
+def test_source_disk_radius():
+    cfg = _cfg()
+    assert m.source_disk(cfg) == (49.0, -0.01, 0.01)
+    cfg['simulation']['source_radius'] = 30.0
+    assert m.source_disk(cfg)[0] == 30.0
+    cfg['simulation']['source_radius'] = 60.0
+    with pytest.raises(ValueError):
+        m.source_disk(cfg)
+
+
+def test_strata_refuse_disk():
+    cfg = _cfg()
+    cfg['simulation']['source_shape'] = 'disk'
+    with pytest.raises(NotImplementedError):
+        m.source_strata(cfg)
+
+
+class _Tally:
+    def __init__(self, mean, std):
+        self.mean, self.std_dev = np.array([mean]), np.array([std])
+
+
+class _SP:
+    def get_tally(self, name):
+        assert name == 'tritium_production'
+        return _Tally(3.0e-6, 3.0e-8)                   # 1 %
+
+
+def test_local_tbr():
+    r = m.local_tbr(_SP(), {'tbm_incident_flux': 2.0e-3}, {'tbm_incident_flux': 1.5e-5})
+    assert r['tbr_local'] == pytest.approx(1.5e-3)
+    assert r['tbr_local_mc_std'] == pytest.approx(1.5e-3 * np.hypot(0.01, 0.0075))
+
+
+def test_local_tbr_failure_is_nan():
+    r = m.local_tbr(_SP(), {'tbm_incident_flux': 2.0e-3}, {})
+    assert np.isnan(r['tbr_local']) and np.isnan(r['tbr_local_mc_std'])

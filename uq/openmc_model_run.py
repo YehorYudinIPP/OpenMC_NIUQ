@@ -312,8 +312,7 @@ def build_openmc_model(config):
 
     # 14.1 MeV isotropic neutron source in the Li target layer (unbiased).
     # With simulation.source_strata.enabled, main() replaces it per stratum.
-    source_lo, source_hi = source_box(config)
-    settings.source = make_source([(source_lo, source_hi)])
+    settings.source = make_unstratified_source(config)
 
     # ── Tallies ───────────────────────────────────────────────────────────────
     # TBR: all tritium-producing reactions in the Li2TiO3 ceramic per source
@@ -410,6 +409,51 @@ def make_source(boxes):
     return sources[0] if len(sources) == 1 else sources
 
 
+def source_shape(config):
+    """
+    ``simulation.source_shape``: ``'disk'`` = uniform over the Li layer of
+    the target wheel within ``source_radius`` (default wh_r - 1 cm; the
+    physical wheel source), ``'square'`` = the original box of side
+    2 (wh_r - 1) cm, whose corners lie outside the wheel (default when the key
+    is absent, so configs of earlier campaigns reproduce).
+    """
+    shape = config.get('simulation', {}).get('source_shape', 'square')
+    if shape not in ('disk', 'square'):
+        raise ValueError(f"simulation.source_shape must be 'disk' or 'square', got {shape!r}")
+    return shape
+
+
+def source_disk(config):
+    """``(radius, z_lo, z_hi)`` of the disk source in the Li layer."""
+    geom_cfg = config.get('geometry', {})
+    wh_r = float(_get_mean(geom_cfg.get('wh_r', 50.0)))
+    li_thickness = float(_get_mean(geom_cfg.get('li_thickness', 0.02)))
+    radius = config.get('simulation', {}).get('source_radius')
+    radius = wh_r - 1.0 if radius is None else float(radius)
+    if not 0.0 < radius <= wh_r:
+        raise ValueError(f"source_radius must be in (0, wh_r={wh_r}], got {radius}")
+    return radius, -li_thickness / 2, li_thickness / 2
+
+
+def make_disk_source(radius, z_lo, z_hi):
+    """14.1 MeV isotropic source, uniform over a disk (pdf of r proportional to r)."""
+    import openmc
+    space = openmc.stats.CylindricalIndependent(
+        r=openmc.stats.PowerLaw(0.0, radius, 1.0),
+        phi=openmc.stats.Uniform(0.0, 2.0 * np.pi),
+        z=openmc.stats.Uniform(z_lo, z_hi))
+    return openmc.IndependentSource(space=space,
+                                    energy=openmc.stats.Discrete([14.1e6], [1.0]),
+                                    strength=1.0)
+
+
+def make_unstratified_source(config):
+    """The physical (unbiased) source selected by ``simulation.source_shape``."""
+    if source_shape(config) == 'disk':
+        return make_disk_source(*source_disk(config))
+    return make_source([source_box(config)])
+
+
 def source_strata(config):
     """
     Split the source box into a NEAR stratum (square of half-width
@@ -421,6 +465,8 @@ def source_strata(config):
     share of the histories spent on the stratum.  Combining the strata with
     ``combine_strata`` gives an unbiased estimate for any fraction.
     """
+    if source_shape(config) != 'square':
+        raise NotImplementedError("source_strata is implemented for source_shape 'square' only")
     sc = config.get('simulation', {}).get('source_strata', {}) or {}
     geom_cfg = config.get('geometry', {})
     hw = float(sc.get('half_width', 15.0))
@@ -550,14 +596,14 @@ def extract_qois(statepoint_file, qoi_names):
             print(f"  k_eff = {k_combined}")
 
         tbm_values, tbm_stds = {}, {}
-        if any(q in TBM_QOIS for q in qoi_names):
+        if any(q in TBM_QOIS for q in qoi_names) or 'tbr_local' in qoi_names:
             try:
                 tbm_values, tbm_stds = tbm_qois_with_std(sp)
             except Exception as exc:
                 print(f"  ERROR: could not extract TBM balance QoIs: {exc}")
 
         for qoi in qoi_names:
-            if qoi == 'k_eff':
+            if qoi in ('k_eff', 'tbr_local'):
                 continue
             if qoi in TBM_QOIS:
                 results[qoi] = tbm_values.get(qoi, float('nan'))
@@ -582,7 +628,35 @@ def extract_qois(statepoint_file, qoi_names):
                 results[qoi] = float('nan')
                 results[qoi + MC_STD_SUFFIX] = float('nan')
 
+        if 'tbr_local' in qoi_names:
+            results.update(local_tbr(sp, tbm_values, tbm_stds))
+            _print_qoi('tbr_local', results)
+
     return results
+
+
+def local_tbr(sp, tbm_values=None, tbm_stds=None):
+    """
+    Local TBR: tritons produced in the ceramic (H3-production) per neutron
+    entering the TBM box (``tbm_incident_flux`` crossings).  A full blanket
+    has TBR = 1 when it produces one triton per source neutron; for this
+    small module the per-source value is ~1e-6 because it intercepts only
+    ~0.2 % of the source, so the per-incident-neutron value is the one to
+    compare with blanket designs.  MC std: ratio rule with the two errors
+    treated as independent.
+    """
+    if not tbm_values:
+        tbm_values, tbm_stds = tbm_qois_with_std(sp)
+    try:
+        t = sp.get_tally(name='tritium_production')
+        tbr, tbr_std = float(t.mean.sum()), quadrature(t.std_dev)
+        inc, inc_std = tbm_values['tbm_incident_flux'], tbm_stds['tbm_incident_flux']
+        value = tbr / inc
+        std = abs(value) * float(np.hypot(tbr_std / tbr, inc_std / inc))
+    except Exception as exc:  # noqa: BLE001 – NaN, never a fake number
+        print(f"  ERROR: could not compute tbr_local: {exc}")
+        value = std = float('nan')
+    return {'tbr_local': value, 'tbr_local' + MC_STD_SUFFIX: std}
 
 
 def _print_qoi(qoi, results):

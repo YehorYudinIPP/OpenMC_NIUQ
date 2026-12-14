@@ -28,7 +28,8 @@ from scipy.stats import gaussian_kde
 
 # ── Human-readable labels ────────────────────────────────────────────────────
 _QOI_LABELS = {
-    "tritium_production_rate": "Tritium Production Rate (TBR)",
+    "tritium_production_rate": "TBR (T per source neutron)",
+    "tbr_local": "Local TBR (T per neutron entering TBM)",
     "tritium_production_nt": "Tritium Production, (n,t) only",
     "total_neutron_flux": "Total Neutron Flux",
     "tbm_incident_flux": "TBM Incident Neutrons",
@@ -48,6 +49,7 @@ _QOI_LABELS = {
 # for rates, and divide flux by the cell volume for n/cm²/s.
 _QOI_UNITS = {
     "tritium_production_rate": "T/source neutron",
+    "tbr_local": "T/incident neutron",
     "tritium_production_nt": "T/source neutron",
     "total_neutron_flux": "n·cm/source neutron",
     "tbm_incident_flux": "n/source neutron",

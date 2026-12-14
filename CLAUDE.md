@@ -221,6 +221,28 @@ inner air). All values per source neutron.
   TBR/residence time need variance reduction (source biasing towards the
   TBM, weight windows), not only more histories.
 
+## Source geometry and TBR definitions
+
+> Provenance: 2026-12-14T18:27:19+01:00 · based on commit da48c90 (da48c90 + wheel source / tbr_local, committed next) · source agent: Claude Code (VS Code extension), model claude-opus-5-5, session 4540bad0-64a9-45c7-a078-b168e164be54
+
+- `simulation.source_shape: disk` (both configs): 14.1 MeV isotropic,
+  uniform over the target-wheel Li layer, radius `source_radius` (null ->
+  wh_r - 1 = 49 cm). `square` = original 98x98 cm box (default when the key
+  is absent, so old configs reproduce). Strata: square only.
+- `tritium_production_rate` = TBR per SOURCE neutron (community/global
+  definition; 1.0 = one triton per source neutron for a full blanket); ~4e-6
+  here because the small TBM intercepts ~0.2 % of the source.
+  `tbr_local` = tritons per neutron ENTERING the TBM (H3-production /
+  tbm_incident_flux), comparable with blanket designs; MC std by the ratio
+  rule (errors as independent).
+- 2026-12-14 wheel-source replicates `uq/seed_replicates_20261214_181905_zuvwhx64`
+  (8 x 4e7, same seeds as the square studies): disk/square = 1.20 for the
+  TBM QoIs (geometric estimate 1.19), total flux 1.01, tbr_local 0.98
+  (unchanged within noise). Compound noise per run: TBR 3.97e-6 +- 1.0 %
+  (95 % CI 0.67-2.0 %), tbr_local 1.78e-3 +- 0.98 %, incident/leakage 0.4 %,
+  inner flux 0.7 %, heating 0.9 %, absorption 0.7 % (internal std 3x too low in
+  variance), residence time 7 %. Pure statistical noise, no input uncertainty.
+
 ## Stratified source sampling (`simulation.source_strata`)
 
 > Provenance: 2026-12-14T15:17:49+01:00 · based on commit b59e5d5 (+ uncommitted H3/strata changes, committed next) · source agent: Claude Code (VS Code extension), model claude-opus-5-5, session 4540bad0-64a9-45c7-a078-b168e164be54
@@ -297,6 +319,7 @@ Nothing result-like is committed on any branch.
    is a cylinder r=50: 21.5% of source neutrons start in the room air
    outside the wheel. Geometric estimate: a disk source raises direct TBM
    signal per source n by ~19% (upper bound 27%). Real emission geometry
-   (disk / beam ring / spot) is an open question to the user.
+   (disk / beam ring / spot) was an open question; the user chose the
+   wheel (disk) source on 2026-12-14: `source_shape: disk`, measured +20 %.
 
 > Provenance: 2026-12-14T15:17:49+01:00 · based on commit b59e5d5 (+ uncommitted H3/strata changes, committed next) · source agent: Claude Code (VS Code extension), model claude-opus-5-5, session 4540bad0-64a9-45c7-a078-b168e164be54

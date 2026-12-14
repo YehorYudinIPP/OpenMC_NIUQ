@@ -37,6 +37,7 @@ NOISE_WARNING_FRACTION = 0.25
 STD_EXACT = 'exact (single bin)'
 STD_SUM = 'sum of bins, independence assumed'
 STD_UPPER = 'difference of correlated tallies, upper bound'
+STD_RATIO = 'ratio, errors combined as independent'
 STD_METHOD = {
     'tbm_incident_flux': STD_SUM,
     'tbm_neutron_leakage': STD_SUM,
@@ -45,6 +46,7 @@ STD_METHOD = {
     'tbm_neutron_residence_time': STD_SUM,
     'tbm_net_inflow': STD_UPPER,
     'tbm_balance_residual': STD_UPPER,
+    'tbr_local': STD_RATIO,
 }
 
 

@@ -65,6 +65,7 @@ materials:
 simulation:
   run_mode: fixed_source        # neutron irradiation experiment
   particles: 10000              # neutron histories per batch
+  source_shape: disk           # uniform over the target-wheel Li layer (see model_config.yaml)
   batches:   100
   seed:      1
   output_directory: results/
@@ -75,6 +76,7 @@ output:
   qoi:
     - tritium_production_rate   # TBR: T nuclei per source neutron, H3-production (incl. Li-7(n,n't))
     - tritium_production_nt     # (n,t) only (MT 105, mainly Li-6) = TBR definition before 2026-12-14
+    - tbr_local                 # T per neutron entering the TBM (local TBR; 1.0 = one triton per incident neutron)
     - total_neutron_flux        # total neutron flux intensity (n/cm²/s per source neutron)
     - tbm_incident_flux         # neutrons entering the TBM box (room -> casing crossings, per source n)
     - tbm_inner_flux            # neutron flux inside the TBM (Li2TiO3 ceramic)
