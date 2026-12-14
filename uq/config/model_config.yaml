@@ -80,13 +80,24 @@ simulation:
   # and recorded in the campaign log and seeds CSV.
   seed_mode:   per_run          # 'per_run' or 'fixed' (all runs use 'seed')
   master_seed: null
+  # Stratified source sampling (variance reduction for the TBM QoIs, unbiased):
+  # the source box is split into a NEAR square (half_width cm around the TBM
+  # footprint centre x=0, y=tbm_position_y) and the FAR rest; each stratum is
+  # a separate OpenMC run (stratum_<name>/) with near_fraction resp.
+  # 1-near_fraction of the histories, combined as sum_k p_k Q_k.
+  # strata_diagnostics.csv gives the optimal near_fraction per QoI.
+  source_strata:
+    enabled: false
+    half_width: 15.0
+    near_fraction: 0.5
   output_directory: results/
 
 # ── Output / QoI ─────────────────────────────────────────────────────────────
 output:
   results_file: results.csv
   qoi:
-    - tritium_production_rate   # T nuclei produced per source neutron (TBR)
+    - tritium_production_rate   # TBR: T nuclei per source neutron, H3-production (incl. Li-7(n,n't))
+    - tritium_production_nt     # (n,t) only (MT 105, mainly Li-6) = TBR definition before 2026-12-14
     - total_neutron_flux        # total neutron flux intensity (n/cm²/s per source neutron)
     - tbm_incident_flux         # neutrons entering the TBM box (room -> casing crossings, per source n)
     - tbm_inner_flux            # neutron flux inside the TBM (Li2TiO3 ceramic)

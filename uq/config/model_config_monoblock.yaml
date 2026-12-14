@@ -73,7 +73,8 @@ simulation:
 output:
   results_file: results.csv
   qoi:
-    - tritium_production_rate   # T nuclei produced per source neutron (TBR)
+    - tritium_production_rate   # TBR: T nuclei per source neutron, H3-production (incl. Li-7(n,n't))
+    - tritium_production_nt     # (n,t) only (MT 105, mainly Li-6) = TBR definition before 2026-12-14
     - total_neutron_flux        # total neutron flux intensity (n/cm²/s per source neutron)
     - tbm_incident_flux         # neutrons entering the TBM box (room -> casing crossings, per source n)
     - tbm_inner_flux            # neutron flux inside the TBM (Li2TiO3 ceramic)

@@ -17,6 +17,7 @@ import csv
 import os
 import sys
 
+import numpy as np
 import yaml
 
 from tbm_tallies import TBM_QOIS, make_tbm_tallies, quadrature, tbm_qois_with_std
@@ -309,18 +310,24 @@ def build_openmc_model(config):
     settings.seed      = seed
     settings.run_mode  = 'fixed source'
 
-    # 14.1 MeV isotropic neutron source inside the Li target disk
-    source_lo = [-(wh_r - 1.0), -(wh_r - 1.0), z_li_lo]
-    source_hi = [+(wh_r - 1.0), +(wh_r - 1.0), z_li_hi]
-    space  = openmc.stats.Box(source_lo, source_hi)
-    energy = openmc.stats.Discrete([14.1e6], [1.0])
-    settings.source = openmc.IndependentSource(space=space, energy=energy)
+    # 14.1 MeV isotropic neutron source in the Li target layer (unbiased).
+    # With simulation.source_strata.enabled, main() replaces it per stratum.
+    source_lo, source_hi = source_box(config)
+    settings.source = make_source([(source_lo, source_hi)])
 
     # ── Tallies ───────────────────────────────────────────────────────────────
-    # Score (n,t) reactions in the Li2TiO3 ceramic to get TBR per source neutron
+    # TBR: all tritium-producing reactions in the Li2TiO3 ceramic per source
+    # neutron.  'H3-production' includes Li-7(n,n't)a (MT 33), which matters
+    # for 14 MeV neutrons in 92.5 % Li-7; '(n,t)' (MT 105, mainly Li-6(n,t)a)
+    # alone misses it.  The (n,t)-only value is kept as a separate QoI for
+    # comparison with earlier campaigns.
     tally = openmc.Tally(name='tritium_production')
     tally.filters = [openmc.MaterialFilter([li_ceramic])]
-    tally.scores  = ['(n,t)']
+    tally.scores  = ['H3-production']
+
+    tally_nt = openmc.Tally(name='tritium_production_nt')
+    tally_nt.filters = [openmc.MaterialFilter([li_ceramic])]
+    tally_nt.scores  = ['(n,t)']
 
     # Score total neutron flux across all materials
     flux_tally = openmc.Tally(name='total_neutron_flux')
@@ -348,7 +355,7 @@ def build_openmc_model(config):
         room_cell, casing_cell, tbm_cells, tbm_casing_surfaces)
 
     tallies = openmc.Tallies([
-        tally, flux_tally,
+        tally, tally_nt, flux_tally,
         tbm_inner_flux_tally, tbm_heating_tally,
         *tbm_balance_tallies,
     ])
@@ -365,6 +372,141 @@ def build_openmc_model(config):
 
 
 # ---------------------------------------------------------------------------
+# Source and stratified source sampling
+# ---------------------------------------------------------------------------
+
+def source_box(config):
+    """
+    ``(lo, hi)`` corners of the source box: the Li layer, x and y within
+    +-(wh_r - 1) cm (a square; its corners lie outside the wheel cylinder).
+    """
+    geom_cfg = config.get('geometry', {})
+    wh_r = float(_get_mean(geom_cfg.get('wh_r', 50.0)))
+    li_thickness = float(_get_mean(geom_cfg.get('li_thickness', 0.02)))
+    half = wh_r - 1.0
+    return ((-half, -half, -li_thickness / 2), (half, half, li_thickness / 2))
+
+
+def source_strengths(boxes):
+    """
+    Source strengths for disjoint *boxes*: their x-y areas normalised to sum 1.
+
+    OpenMC samples the sources in proportion to their strengths AND scales
+    every tally by the total strength, so the strengths must sum to 1 for
+    results per source neutron.
+    """
+    areas = [(hi[0] - lo[0]) * (hi[1] - lo[1]) for lo, hi in boxes]
+    total = sum(areas)
+    return [a / total for a in areas]
+
+
+def make_source(boxes):
+    """14.1 MeV isotropic source, uniform over the union of disjoint *boxes*."""
+    import openmc
+    energy = openmc.stats.Discrete([14.1e6], [1.0])
+    sources = [openmc.IndependentSource(space=openmc.stats.Box(list(lo), list(hi)),
+                                        energy=energy, strength=w)
+               for (lo, hi), w in zip(boxes, source_strengths(boxes))]
+    return sources[0] if len(sources) == 1 else sources
+
+
+def source_strata(config):
+    """
+    Split the source box into a NEAR stratum (square of half-width
+    ``source_strata.half_width`` around the TBM footprint, clipped to the box)
+    and a FAR stratum (the rest, as up to 4 boxes).
+
+    Returns a list of dicts ``{name, probability, fraction, boxes}``:
+    ``probability`` = share of the true (uniform) source, ``fraction`` =
+    share of the histories spent on the stratum.  Combining the strata with
+    ``combine_strata`` gives an unbiased estimate for any fraction.
+    """
+    sc = config.get('simulation', {}).get('source_strata', {}) or {}
+    geom_cfg = config.get('geometry', {})
+    hw = float(sc.get('half_width', 15.0))
+    f_near = float(sc.get('near_fraction', 0.5))
+    if not 0.0 < f_near < 1.0:
+        raise ValueError(f"source_strata.near_fraction must be in (0, 1), got {f_near}")
+    cx = 0.0
+    cy = float(_get_mean(geom_cfg.get('tbm_position_y', -42.0)))
+    (x0, y0, z0), (x1, y1, z1) = source_box(config)
+    nx0, nx1 = max(x0, cx - hw), min(x1, cx + hw)
+    ny0, ny1 = max(y0, cy - hw), min(y1, cy + hw)
+    if nx0 >= nx1 or ny0 >= ny1:
+        raise ValueError("source_strata near square does not overlap the source box")
+    near = [((nx0, ny0, z0), (nx1, ny1, z1))]
+    far = [b for b in (
+        ((x0, y0, z0), (x1, ny0, z1)),      # below the near square (full width)
+        ((x0, ny1, z0), (x1, y1, z1)),      # above (full width)
+        ((x0, ny0, z0), (nx0, ny1, z1)),    # left
+        ((nx1, ny0, z0), (x1, ny1, z1)),    # right
+    ) if b[1][0] > b[0][0] and b[1][1] > b[0][1]]
+
+    def area(boxes):
+        return sum((hi[0] - lo[0]) * (hi[1] - lo[1]) for lo, hi in boxes)
+
+    total = (x1 - x0) * (y1 - y0)
+    return [
+        {'name': 'near', 'probability': area(near) / total, 'fraction': f_near, 'boxes': near},
+        {'name': 'far', 'probability': area(far) / total, 'fraction': 1.0 - f_near, 'boxes': far},
+    ]
+
+
+def stratum_seed(seed, index):
+    """Independent OpenMC seed for stratum *index* of a run with seed *seed*."""
+    ss = np.random.SeedSequence([int(seed), int(index)])
+    return int(ss.generate_state(1, dtype=np.uint32)[0]) + 1
+
+
+def combine_strata(strata_results, qoi_names):
+    """
+    Stratified estimate: Q = sum_k p_k Q_k, std = sqrt(sum_k p_k^2 std_k^2).
+
+    *strata_results*: list of ``(probability, results_dict)``, each results
+    dict holding ``q`` and ``q_mc_std`` per QoI (as from ``extract_qois``).
+    """
+    combined = {}
+    for q in qoi_names:
+        vals = [(p, r.get(q, float('nan')), r.get(q + MC_STD_SUFFIX, float('nan')))
+                for p, r in strata_results]
+        combined[q] = float(sum(p * v for p, v, _ in vals))
+        combined[q + MC_STD_SUFFIX] = float(np.sqrt(sum((p * e) ** 2 for p, _, e in vals)))
+    return combined
+
+
+def strata_diagnostics(strata, strata_results, histories, qoi_names):
+    """
+    Per QoI: per-history variance v_k = std_k^2 * N_k of each stratum, the
+    optimal near fraction (N_k proportional to p_k sqrt(v_k)) and the variance
+    gain of the used and of the optimal split over unbiased sampling with the
+    same total histories.  Returns a list of row dicts.
+    """
+    rows = []
+    for q in qoi_names:
+        p = np.array([s['probability'] for s in strata])
+        f = np.array([s['fraction'] for s in strata])
+        n = f * histories
+        Q = np.array([r.get(q, np.nan) for r in strata_results])
+        e = np.array([r.get(q + MC_STD_SUFFIX, np.nan) for r in strata_results])
+        v = e ** 2 * n
+        mean = float(np.sum(p * Q))
+        v_unbiased = float(np.sum(p * v) + np.sum(p * (Q - mean) ** 2))
+        v_used = float(np.sum(p ** 2 * v / f))
+        s = p * np.sqrt(v)
+        v_opt = float(np.sum(s) ** 2)
+        row = {'qoi': q, 'value': mean}
+        for k, st in enumerate(strata):
+            row[f"{st['name']}_value"] = float(Q[k])
+            row[f"{st['name']}_rel_err"] = float(e[k] / abs(Q[k])) if Q[k] else float('nan')
+            row[f"{st['name']}_share_of_value"] = float(p[k] * Q[k] / mean) if mean else float('nan')
+        row['optimal_near_fraction'] = float(s[0] / np.sum(s)) if np.sum(s) > 0 else float('nan')
+        row['gain_used_split'] = v_unbiased / v_used if v_used > 0 else float('nan')
+        row['gain_optimal_split'] = v_unbiased / v_opt if v_opt > 0 else float('nan')
+        rows.append(row)
+    return rows
+
+
+# ---------------------------------------------------------------------------
 # Results extraction
 # ---------------------------------------------------------------------------
 
@@ -378,7 +520,8 @@ def extract_qois(statepoint_file, qoi_names):
         Path to the statepoint HDF5 file written by OpenMC.
     qoi_names : list[str]
         Names of QoIs requested in the config.
-        Supported: ``'tritium_production_rate'``, ``'total_neutron_flux'``,
+        Supported: ``'tritium_production_rate'`` (H3-production),
+        ``'tritium_production_nt'`` ((n,t) only), ``'total_neutron_flux'``,
         ``'tbm_incident_flux'``, ``'tbm_inner_flux'``, ``'tbm_heating'``,
         ``'tbm_neutron_leakage'``, ``'k_eff'``.
 
@@ -393,6 +536,7 @@ def extract_qois(statepoint_file, qoi_names):
     # Map QoI config names to their OpenMC tally names
     _tally_map = {
         'tritium_production_rate': 'tritium_production',
+        'tritium_production_nt':   'tritium_production_nt',
         'total_neutron_flux':      'total_neutron_flux',
         'tbm_inner_flux':          'tbm_inner_flux',
         'tbm_heating':             'tbm_heating',
@@ -496,6 +640,45 @@ def _pack_spheres_seeded(openmc, region, radius, pf, seed):
     return openmc.model.pack_spheres(**kwargs)
 
 
+
+def run_stratified(model, config, qoi_names, statepoint_file):
+    """
+    Run each source stratum in ``stratum_<name>/`` with its share of the
+    histories and an independent seed; return the combined QoIs.  Writes
+    ``strata_results.csv`` (per-stratum values) and
+    ``strata_diagnostics.csv`` (optimal split, variance gains).
+    """
+    import pandas as pd
+    strata = source_strata(config)
+    particles = int(model.settings.particles)
+    batches = int(model.settings.batches)
+    seed = int(model.settings.seed)
+    per_stratum, rows = [], []
+    for k, st in enumerate(strata):
+        cwd = f"stratum_{st['name']}"
+        model.settings.source = make_source(st['boxes'])
+        model.settings.particles = max(1, int(round(particles * st['fraction'])))
+        model.settings.seed = stratum_seed(seed, k)
+        print(f"  Stratum {st['name']}: p = {st['probability']:.4f}, "
+              f"{model.settings.particles} particles/batch, seed {model.settings.seed}")
+        model.run(cwd=cwd)
+        res = extract_qois(os.path.join(cwd, statepoint_file), qoi_names)
+        per_stratum.append(res)
+        rows.append({'stratum': st['name'], 'probability': st['probability'],
+                     'fraction': st['fraction'], 'particles': model.settings.particles,
+                     'batches': batches, 'seed': model.settings.seed, **res})
+    model.settings.particles, model.settings.seed = particles, seed
+    pd.DataFrame(rows).to_csv('strata_results.csv', index=False)
+    pd.DataFrame(strata_diagnostics(strata, per_stratum, particles * batches,
+                                    qoi_names)).to_csv('strata_diagnostics.csv', index=False)
+    results = combine_strata([(st['probability'], r) for st, r in zip(strata, per_stratum)],
+                             qoi_names)
+    print("  Stratified (combined) QoIs:")
+    for q in qoi_names:
+        _print_qoi(q, results)
+    return results
+
+
 def _get_mean(value):
     """
     Return the mean/nominal value regardless of whether *value* is a plain
@@ -549,11 +732,13 @@ def main():
     last_batch = config.get('simulation', {}).get('batches', 150)
     statepoint_file = f"statepoint.{last_batch:d}.h5"
 
-    model.run()
-
-    # Extract QoIs
     qoi_names = config.get('output', {}).get('qoi', ['k_eff'])
-    results = extract_qois(statepoint_file, qoi_names)
+    strata_cfg = config.get('simulation', {}).get('source_strata', {}) or {}
+    if strata_cfg.get('enabled'):
+        results = run_stratified(model, config, qoi_names, statepoint_file)
+    else:
+        model.run()
+        results = extract_qois(statepoint_file, qoi_names)
 
     # Record the seeds actually used (decoded and stored by EasyVVUQ)
     results['openmc_seed'], results['pebble_seed'] = resolve_seeds(config)

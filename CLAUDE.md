@@ -180,7 +180,7 @@ inner air). All values per source neutron.
   mean MC variance / ensemble variance; ~1 = spread is noise, NaN for upper
   bounds). The log flags fraction > 0.25 as noise-dominated.
 - 2026-12-14 verification campaign (`uq/openmc_campaign_20261214_115951_q9hqjmu7`,
-  1e6 histories/run): every QoI noise-dominated (fractions 0.6-1.1); TBR MC
+  1e6 histories/run): every QoI noise-dominated (fractions 0.6-1.1); TBR ((n,t)) MC
   rel. err 15.6%. For ~2.5% on TBR use ~40x histories (e.g. particles
   400000 x batches 100): ~35-50 min for 32 runs on this 22-core machine.
 
@@ -220,6 +220,26 @@ inner air). All values per source neutron.
   1e6 errors and the 1e6 TBR mean (1.9e-7 vs 2.8e-7 here) were biased low.
   TBR/residence time need variance reduction (source biasing towards the
   TBM, weight windows), not only more histories.
+
+## Stratified source sampling (`simulation.source_strata`)
+
+> Provenance: 2026-12-14T15:17:49+01:00 · based on commit b59e5d5 (+ uncommitted H3/strata changes, committed next) · source agent: Claude Code (VS Code extension), model claude-opus-5-5, session 4540bad0-64a9-45c7-a078-b168e164be54
+
+- Off by default. Splits `source_box` into NEAR (square of `half_width`
+  around x=0, y=tbm_position_y, clipped) and FAR (rest, up to 4 boxes);
+  each stratum is its own OpenMC run in `stratum_<name>/` with
+  `near_fraction` / 1-near_fraction of the particles and seed
+  `stratum_seed(seed, k)`. Combined Q = sum p_k Q_k, std = sqrt(sum p_k^2 std_k^2):
+  unbiased for any split (OpenMC 0.15.3 has no source bias weights).
+- Writes `strata_results.csv` and `strata_diagnostics.csv` (per-stratum
+  values, share of value, optimal near_fraction ~ p_k sqrt(v_k), variance
+  gain vs unbiased sampling).
+- Geometric estimate: the 30x22 cm near square (6.8% of the source) gives
+  63% of the direct hits on the TBM; within 10 cm of its centre 2.8% -> 45%.
+  Not yet run with OpenMC (waiting for the source-geometry decision).
+- 2026-12-14 paired H3 replicate study: `uq/seed_replicates_20261214_150840_bunorqkh`
+  (same master seed as `..._140423_dr_p91un`; all non-TBR columns identical
+  to 7e-10).
 
 ## Outputs of a campaign (all gitignored)
 
@@ -263,6 +283,20 @@ Nothing result-like is committed on any branch.
    per-run std devs stored with the QoIs. The old campaign used seed=1 in
    every run (correlated noise), hiding this. PCE p=1 gives S1 = ST by
    construction (no interaction terms).
-6. **TBR scores `(n,t)` = MT 105 only**: Li-6(n,t)a, but not Li-7(n,n't)a
-   (MT 33), which matters for 14 MeV neutrons in 92.5% Li-7.
-   `H3-production` counts all tritium-producing reactions. Not changed yet.
+6. **TBR before 2026-12-14 scored `(n,t)` = MT 105 only** (Li-6(n,t)a), missing
+   Li-7(n,n't)a. Now `tritium_production_rate` = `H3-production`; the old
+   score is kept as QoI `tritium_production_nt`. Paired replicates (same
+   seeds): H3/(n,t) = 12.0 (10.7-14.5), TBR 3.32e-6 vs 2.79e-7 per source n;
+   MC rel. error 1.0% (vs ~10% for (n,t): its heavy tail is thermal Li-6
+   capture). All TBR values of earlier campaigns are ~12x too low.
+7. **OpenMC scales every tally by the total source strength** (not only the
+   sampling): source strengths must sum to 1 (`source_strengths`). A
+   strength = area (9604) bug scaled a replicate study by 9604; that dir is
+   renamed `*_INVALID_source_strength`.
+8. **Source = 98x98 cm square** in the Li layer (`source_box`), but the wheel
+   is a cylinder r=50: 21.5% of source neutrons start in the room air
+   outside the wheel. Geometric estimate: a disk source raises direct TBM
+   signal per source n by ~19% (upper bound 27%). Real emission geometry
+   (disk / beam ring / spot) is an open question to the user.
+
+> Provenance: 2026-12-14T15:17:49+01:00 · based on commit b59e5d5 (+ uncommitted H3/strata changes, committed next) · source agent: Claude Code (VS Code extension), model claude-opus-5-5, session 4540bad0-64a9-45c7-a078-b168e164be54
