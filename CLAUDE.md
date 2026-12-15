@@ -99,8 +99,10 @@ cd .. && python -m pytest -q
   + `openmc_seed`, `pebble_seed`. Analysis uses `output.qoi` only.
 - `graphite_thickness` is the graphite layer **in the target wheel**, the only
   graphite in the base model.
-- `li6_enrichment` is **wt%** of Li (`enrichment_type='wo'`), although the
-  README / slides say at%. Physics unchanged pending the user's decision.
+- `li6_enrichment` is **wt%** of Li (`enrichment_type='wo'`; 7.5 wt% ≈ 8.6 at%,
+  natural Li = 7.59 at% ≈ 6.6 wt%). The user decided 2026-12-15 to keep wt%;
+  README corrected (older slides say at%).
+  > Provenance: 2026-12-15T22:46:45+01:00 · based on commit eb8c009 · source agent: Claude Code (VS Code extension), model claude-opus-5-5, session 4540bad0-64a9-45c7-a078-b168e164be54
 
 ## Per-run seeding
 

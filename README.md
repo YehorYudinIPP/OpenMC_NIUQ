@@ -36,7 +36,7 @@ Run mode is **fixed source**: 14.1 MeV DT-fusion neutrons inside the Li target.
 | Parameter | Description | Default | Distribution |
 |-----------|-------------|---------|--------------|
 | `li_ceramic_density` | Li₂TiO₃ pebble density (g/cm³) | 3.43 | Normal, CoV 2% |
-| `li6_enrichment` | Li-6 at% in the ceramic | 7.5 | Normal, CoV 5% |
+| `li6_enrichment` | Li-6 enrichment of the lithium in the ceramic, **weight fraction in wt%** (OpenMC `enrichment_type='wo'`); 7.5 wt% ≈ 8.6 at% | 7.5 | Normal, CoV 5% |
 | `pebble_radius` | pebble radius (cm) | 0.10 | Normal, CoV 5% |
 | `packing_fraction` | random packing fraction | 0.30 | Uniform, CoV 5% |
 | `graphite_thickness` | graphite shielding layer thickness in the target (cm) | 0.70 | Normal, CoV 5% |
