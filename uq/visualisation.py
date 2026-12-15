@@ -81,6 +81,16 @@ _PARAM_DESCRIPTIONS = {
 }
 
 _PRIMARY_COLOR = "#4C72B0"
+
+# Font sizes of the bar plots (PNG): readable when the figure is shrunk onto
+# a slide.
+BAR_FONT = {"title": 18, "label": 16, "ticks": 14, "legend": 14, "annot": 13}
+
+
+def _bar_ticks(ax):
+    """Tick-label and offset-text sizes of a bar plot."""
+    ax.tick_params(axis="both", labelsize=BAR_FONT["ticks"])
+    ax.yaxis.get_offset_text().set_fontsize(BAR_FONT["ticks"])
 _SECONDARY_COLOR = "#DD8452"
 
 
@@ -162,7 +172,7 @@ def plot_qoi_statistics(results, qois, output_dir):
         labels.append(_label_for_qoi(qoi))
 
     n_qois = len(qois)
-    fig, axes = plt.subplots(1, n_qois, figsize=(max(6, 5 * n_qois), 5))
+    fig, axes = plt.subplots(1, n_qois, figsize=(max(6, 5.5 * n_qois), 5.5))
     if n_qois == 1:
         axes = [axes]
 
@@ -178,11 +188,12 @@ def plot_qoi_statistics(results, qois, output_dir):
                     label="10 %–90 % range")
 
         ax.set_xticks([0])
-        ax.set_xticklabels([labels[i]], fontsize=11)
+        ax.set_xticklabels([labels[i]], fontsize=BAR_FONT["ticks"])
         unit = _unit_for_qoi(qois[i])
-        ax.set_ylabel(f"[{unit}]" if unit else "Value", fontsize=12)
-        ax.set_title(labels[i], fontsize=14)
-        ax.legend(fontsize=10)
+        ax.set_ylabel(f"[{unit}]" if unit else "Value", fontsize=BAR_FONT["label"])
+        _bar_ticks(ax)
+        ax.set_title(labels[i], fontsize=BAR_FONT["title"])
+        ax.legend(fontsize=BAR_FONT["legend"])
         ax.grid(axis="y", linestyle="--", alpha=0.5)
 
     fig.tight_layout()
@@ -244,7 +255,7 @@ def plot_sobol_indices(results, qois, distributions, output_dir):
         has_total = len(st_vals) == len(param_names)
         width = 0.35 if has_total else 0.5
 
-        fig, ax = plt.subplots(figsize=(max(8, 2 * len(param_names)), 5))
+        fig, ax = plt.subplots(figsize=(max(9, 2.2 * len(param_names)), 6))
 
         if has_total:
             ax.bar(x - width / 2, s1_vals, width, label="First-order",
@@ -256,11 +267,12 @@ def plot_sobol_indices(results, qois, distributions, output_dir):
                    color=_PRIMARY_COLOR, edgecolor="black", alpha=0.85)
 
         ax.set_xticks(x)
-        ax.set_xticklabels(param_labels, fontsize=10, rotation=25, ha="right")
-        ax.set_ylabel("Sobol Index", fontsize=12)
-        ax.set_title(f"Sobol Indices – {_label_for_qoi(qoi)}", fontsize=14)
+        ax.set_xticklabels(param_labels, fontsize=BAR_FONT["ticks"], rotation=25, ha="right")
+        ax.set_ylabel("Sobol Index", fontsize=BAR_FONT["label"])
+        _bar_ticks(ax)
+        ax.set_title(f"Sobol Indices – {_label_for_qoi(qoi)}", fontsize=BAR_FONT["title"])
         ax.set_ylim(bottom=0)
-        ax.legend(fontsize=10)
+        ax.legend(fontsize=BAR_FONT["legend"])
         ax.grid(axis="y", linestyle="--", alpha=0.5)
         fig.tight_layout()
 
@@ -640,13 +652,14 @@ def plot_relative_std(results, qois, output_dir):
         labels.append(_label_for_qoi(qoi))
 
     x = np.arange(len(qois))
-    fig, ax = plt.subplots(figsize=(max(8, 2 * len(qois)), 5))
+    fig, ax = plt.subplots(figsize=(max(9, 0.95 * len(qois)), 7.5))
     ax.bar(x, rel_stds, color=_PRIMARY_COLOR, edgecolor="black", alpha=0.85)
     ax.set_yscale("log")
     ax.set_xticks(x)
-    ax.set_xticklabels(labels, fontsize=10, rotation=25, ha="right")
-    ax.set_ylabel("Relative Std Dev (CoV)", fontsize=12)
-    ax.set_title("Relative Standard Deviation of QoIs", fontsize=14)
+    ax.set_xticklabels(labels, fontsize=BAR_FONT["ticks"], rotation=40, ha="right", rotation_mode="anchor")
+    ax.set_ylabel("Relative Std Dev (CoV)", fontsize=BAR_FONT["label"])
+    _bar_ticks(ax)
+    ax.set_title("Relative Standard Deviation of QoIs", fontsize=BAR_FONT["title"])
     ax.grid(axis="y", linestyle="--", alpha=0.5)
     fig.tight_layout()
 
@@ -793,6 +806,161 @@ def plot_qoi_pdf_pce(results, qois, output_dir):
     return filepath
 
 
+
+# ---------------------------------------------------------------------------
+# Variance decomposition: Sobol components + MC noise, stacked per QoI
+# ---------------------------------------------------------------------------
+
+# Validated categorical order (reference palette, slots 1-8), assigned to the
+# uncertain parameters in fixed order; interactions and MC noise are neutral.
+COMPONENT_COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac",
+                    "#008a17", "#7a5af8", "#8c6d1f"]
+HIGHER_ORDER_COLOR = "#bdbdbd"
+MC_NOISE_COLOR = "#4d4d4d"
+
+
+def variance_components(pce_noise, sobol):
+    """
+    Split the variance of ONE run of each QoI into additive components.
+
+    Var(single run) = sum_j V_j (first order, input j) + V_higher
+    (interactions) + sigma2_MC (MC noise), from the noise-corrected tables of
+    ``util.pce_noise``: V_param = param_std^2, V_j = S1_corrected_j * V_param,
+    V_higher = V_param - sum_j V_j (>= 0), sigma2_MC = mc_std_per_run^2.
+
+    Returns a DataFrame with one row per QoI: ``qoi``, ``share_<param>`` for
+    each parameter, ``share_higher_order``, ``share_mc_noise`` (summing to 1),
+    ``param_share_sd`` (1-sigma noise uncertainty of the parametric share),
+    and ``total_rel_std``, ``param_rel_std``, ``mc_rel_std``.  QoIs without a
+    resolved parametric variance (upper-bound MC errors) are skipped.
+    """
+    import pandas as pd
+    rows = []
+    for r in pce_noise.itertuples():
+        if not np.isfinite(r.param_std) or not np.isfinite(r.mc_std_per_run):
+            continue
+        v_param = r.param_std ** 2
+        v_mc = r.mc_std_per_run ** 2
+        total = v_param + v_mc
+        if total <= 0:
+            continue
+        sob = sobol[sobol.qoi == r.qoi]
+        row = {"qoi": r.qoi}
+        v_first = 0.0
+        for s in sob.itertuples():
+            vj = (s.S1_corrected if np.isfinite(s.S1_corrected) else 0.0) * v_param
+            row[f"share_{s.parameter}"] = vj / total
+            v_first += vj
+        row["share_higher_order"] = max(v_param - v_first, 0.0) / total
+        row["share_mc_noise"] = v_mc / total
+        sd = getattr(r, "param_var_noise_std", np.nan)
+        row["param_share_sd"] = sd / total if np.isfinite(sd) else np.nan
+        mean = abs(r.mean) if r.mean else np.nan
+        row["total_rel_std"] = np.sqrt(total) / mean
+        row["param_rel_std"] = r.param_std / mean
+        row["mc_rel_std"] = r.mc_std_per_run / mean
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def _decomposition_note(sobol):
+    """Subtitle: warns when no interaction terms exist (S1 == ST, e.g. PCE order 1)."""
+    import pandas as pd
+    if isinstance(sobol, str):
+        sobol = pd.read_csv(sobol)
+    gap = (sobol["ST_raw"] - sobol["S1_raw"]).abs().max()
+    if np.isfinite(gap) and gap < 1e-9:
+        return "Interaction shares are zero by construction (first-order PCE: S1 = ST)"
+    return None
+
+
+def plot_variance_decomposition(pce_noise, sobol, output_dir, qois=None,
+                                note=None, filename="variance_decomposition.png"):
+    """
+    Horizontal stacked bars, one per QoI: the share of the variance of a
+    single run due to each input (first-order Sobol), to interactions
+    (higher-order Sobol) and to Monte Carlo noise.  The whisker on the
+    parametric/MC boundary is the 1-sigma noise uncertainty of the
+    parametric share.  The text right of each bar gives the relative std:
+    total = parametric (+) MC in quadrature.  Also writes the numbers to
+    ``<filename>.csv``.
+
+    *pce_noise*, *sobol*: DataFrames (or CSV paths) of
+    ``pce_noise_<uid>.csv`` and ``sobol_noise_corrected_<uid>.csv``.
+    Returns the PNG path, or None when nothing can be plotted.
+    """
+    import pandas as pd
+    if isinstance(pce_noise, str):
+        pce_noise = pd.read_csv(pce_noise)
+    if isinstance(sobol, str):
+        sobol = pd.read_csv(sobol)
+    comp = variance_components(pce_noise, sobol)
+    if qois is not None:
+        comp = comp[comp.qoi.isin(qois)].set_index("qoi").reindex(
+            [q for q in qois if q in set(comp.qoi)]).reset_index()
+    if comp.empty:
+        print("  ⓘ No resolved QoIs – skipping variance decomposition plot.")
+        return None
+    params = list(dict.fromkeys(sobol.parameter))
+    comp.to_csv(os.path.join(output_dir, filename.rsplit(".", 1)[0] + ".csv"),
+                index=False)
+
+    n = len(comp)
+    fig, ax = plt.subplots(figsize=(15, 1.2 + 0.62 * n))
+    y = np.arange(n)[::-1]
+    left = np.zeros(n)
+    seg = dict(height=0.62, edgecolor="white", linewidth=1.5)
+    for k, p in enumerate(params):
+        w = comp[f"share_{p}"].to_numpy()
+        ax.barh(y, w, left=left, color=COMPONENT_COLORS[k % len(COMPONENT_COLORS)],
+                label=f"{_label_for_param(p)} (first order)", **seg)
+        left += w
+    w = comp["share_higher_order"].to_numpy()
+    ax.barh(y, w, left=left, color=HIGHER_ORDER_COLOR, hatch="..",
+            label="Interactions (higher order)", **seg)
+    left += w
+    param_edge = left.copy()
+    w = comp["share_mc_noise"].to_numpy()
+    ax.barh(y, w, left=left, color=MC_NOISE_COLOR, hatch="//",
+            label="Monte Carlo noise (per run)", **seg)
+    err = comp["param_share_sd"].to_numpy()
+    ok = np.isfinite(err) & (err > 0)
+    if ok.any():
+        ax.errorbar(param_edge[ok], y[ok], xerr=err[ok], fmt="none", ecolor="black",
+                    elinewidth=1.6, capsize=5, capthick=1.6, zorder=5,
+                    label="±1σ of parametric share (MC)")
+
+    for yi, r in zip(y, comp.itertuples()):
+        param = (f"{100 * r.param_rel_std:.2f}%" if r.param_rel_std > 0
+                 else "not resolved")
+        ax.text(1.01, yi, f"{100 * r.total_rel_std:.2f}% = {param}"
+                f" ⊕ {100 * r.mc_rel_std:.2f}%", va="center", ha="left",
+                fontsize=BAR_FONT["annot"], transform=ax.get_yaxis_transform())
+    ax.text(1.01, n - 0.55, "rel. std: total = param ⊕ MC", ha="left", va="bottom",
+            fontsize=BAR_FONT["annot"], fontweight="bold", transform=ax.get_yaxis_transform())
+
+    ax.set_yticks(y)
+    ax.set_yticklabels([_label_for_qoi(q) for q in comp.qoi], fontsize=BAR_FONT["ticks"])
+    ax.set_xlim(0, 1)
+    ax.set_ylim(-0.6, n + 0.1)
+    ax.set_xlabel("Share of the variance of a single run", fontsize=BAR_FONT["label"])
+    ax.tick_params(axis="x", labelsize=BAR_FONT["ticks"])
+    ax.xaxis.grid(True, linestyle="--", alpha=0.4)
+    ax.set_axisbelow(True)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    title = "Variance decomposition: inputs (Sobol) and Monte Carlo noise"
+    ax.set_title(title + (f"\n{note}" if note else ""), fontsize=BAR_FONT["title"],
+                 loc="left", pad=14)
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.9 / (1.2 + 0.62 * n)),
+              ncol=3, fontsize=BAR_FONT["legend"], frameon=False)
+    fig.tight_layout()
+    filepath = os.path.join(output_dir, filename)
+    fig.savefig(filepath, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    print(f"  ✓ Variance decomposition plot saved: {filepath}")
+    return filepath
+
 # ---------------------------------------------------------------------------
 # QoI individual run values (strip / scatter plot)
 # ---------------------------------------------------------------------------
@@ -866,7 +1034,8 @@ def plot_qoi_individual_runs(results, qois, output_dir):
 # ---------------------------------------------------------------------------
 
 def visualise_results(results, qois, distributions, output_dir=None,
-                      timestamp=None, param_specs=None, config=None):
+                      timestamp=None, param_specs=None, config=None,
+                      noise_tables=None):
     """
     Generate all standard post-campaign visualisation plots.
 
@@ -889,6 +1058,9 @@ def visualise_results(results, qois, distributions, output_dir=None,
     config : dict or None
         Model configuration; when given, geometry plots are generated in
         ``<output_dir>/geometry``.
+    noise_tables : (pce_noise, sobol_noise_corrected) or None
+        DataFrames or CSV paths from ``util.pce_noise``; when given, the
+        stacked variance-decomposition plot is generated.
 
     Returns
     -------
@@ -954,7 +1126,18 @@ def visualise_results(results, qois, distributions, output_dir=None,
     if table_path is not None:
         saved_files.append(table_path)
 
-    # 12. Geometry (target layer stack-up, TBM cross-section, ...)
+    # 12. Variance decomposition (Sobol components + MC noise)
+    if noise_tables is not None:
+        try:
+            vd_path = plot_variance_decomposition(
+                noise_tables[0], noise_tables[1], output_dir, qois=qois,
+                note=_decomposition_note(noise_tables[1]))
+            if vd_path is not None:
+                saved_files.append(vd_path)
+        except Exception as exc:  # noqa: BLE001 – plots must not abort the campaign
+            print(f"  ! Variance decomposition plot skipped: {exc}")
+
+    # 13. Geometry (target layer stack-up, TBM cross-section, ...)
     if config is not None:
         try:
             from geometry_visualisation import plot_geometry

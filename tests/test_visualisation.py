@@ -399,3 +399,50 @@ class TestVisualiseUqResultsScript:
                                output_dir=out_dir)
         assert os.path.isdir(out_dir)
         assert len(files) > 0
+
+
+# ── Variance decomposition (Sobol components + MC noise) ─────────────────────
+
+def _noise_tables():
+    import pandas as pd
+    pce = pd.DataFrame([
+        {'qoi': 'tritium_production_rate', 'mean': 4.0, 'param_std': 0.2,
+         'mc_std_per_run': 0.1, 'param_var_noise_std': 0.004},
+        {'qoi': 'tbm_net_inflow', 'mean': 1.0, 'param_std': float('nan'),
+         'mc_std_per_run': 0.5, 'param_var_noise_std': float('nan')},
+    ])
+    sob = pd.DataFrame([
+        {'qoi': 'tritium_production_rate', 'parameter': 'a', 'S1_corrected': 0.6,
+         'S1_raw': 0.6, 'ST_raw': 0.7},
+        {'qoi': 'tritium_production_rate', 'parameter': 'b', 'S1_corrected': 0.3,
+         'S1_raw': 0.3, 'ST_raw': 0.4},
+        {'qoi': 'tbm_net_inflow', 'parameter': 'a', 'S1_corrected': float('nan'),
+         'S1_raw': 0.5, 'ST_raw': 0.5},
+        {'qoi': 'tbm_net_inflow', 'parameter': 'b', 'S1_corrected': float('nan'),
+         'S1_raw': 0.5, 'ST_raw': 0.5},
+    ])
+    return pce, sob
+
+
+def test_variance_components_sum_to_one():
+    from visualisation import variance_components
+    pce, sob = _noise_tables()
+    comp = variance_components(pce, sob)
+    assert list(comp.qoi) == ['tritium_production_rate']       # upper-bound QoI skipped
+    r = comp.iloc[0]
+    total = 0.2 ** 2 + 0.1 ** 2
+    assert r.share_a == pytest.approx(0.6 * 0.04 / total)
+    assert r.share_higher_order == pytest.approx(0.1 * 0.04 / total)
+    assert r.share_mc_noise == pytest.approx(0.01 / total)
+    assert r.share_a + r.share_b + r.share_higher_order + r.share_mc_noise == pytest.approx(1.0)
+    assert r.param_share_sd == pytest.approx(0.004 / total)
+    assert r.total_rel_std == pytest.approx(np.sqrt(total) / 4.0)
+
+
+def test_plot_variance_decomposition(tmp_path):
+    from visualisation import _decomposition_note, plot_variance_decomposition
+    pce, sob = _noise_tables()
+    path = plot_variance_decomposition(pce, sob, str(tmp_path), note=_decomposition_note(sob))
+    assert path and os.path.exists(path)
+    assert os.path.exists(str(tmp_path / 'variance_decomposition.csv'))
+    assert _decomposition_note(sob) is None                    # ST != S1 here

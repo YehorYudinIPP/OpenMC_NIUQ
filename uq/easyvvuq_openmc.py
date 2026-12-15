@@ -1023,7 +1023,7 @@ def perform_uq_openmc(config_file=None, fixed_params=None, uq_params=None,
         plot_dir = os.path.abspath(f"plots_openmc_uq_{timestamp}")
         visualise_results(results, qois, distributions, output_dir=plot_dir,
                           timestamp=timestamp, param_specs=uncertain_specs,
-                          config=config)
+                          config=config, noise_tables=pce_noise_files)
     except Exception as exc:
         _provenance('failed', extra={'log_file': os.path.abspath(log_file),
                                      'error': f"{type(exc).__name__}: {exc}"})

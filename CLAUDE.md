@@ -296,6 +296,23 @@ inner air). All values per source neutron.
   (n,t) undersampled) x 11.9 ((n,t) -> H3-production) x 1.20 (square ->
   wheel source) = 3.98e-6.
 
+## Re-plotting and the variance-decomposition plot (`uq/visualisation.py`)
+
+> Provenance: 2026-12-15T11:52:11+01:00 · based on commit dab4f5a (+ uncommitted visualisation changes) · source agent: Claude Code (VS Code extension), model claude-opus-5-5, session 4540bad0-64a9-45c7-a078-b168e164be54
+
+- Re-plot a finished campaign from its dir (finds the pickles and the
+  `pce_noise_*` / `sobol_noise_corrected_*` CSVs):
+  `python visualise_uq_results.py -d openmc_campaign_<uid> -o plots_<name>`.
+- `variance_decomposition.{png,csv}`: one horizontal stacked bar per QoI, the
+  shares of a single run's variance (sum to 1): first-order Sobol share of
+  each input (colour), higher-order interactions (grey, dotted), MC noise
+  (dark grey, hatched); a whisker gives ±1σ of the parametric share (MC);
+  the right-hand column shows total = param ⊕ MC rel. std. Computed from the
+  noise-corrected Sobol indices. With PCE p=1, interactions are 0 by construction.
+- Bar-plot (PNG) fonts are set by `BAR_FONT`; the PDF plots are unchanged.
+- The user pointed to a stacked plot in trimax_proto (TMAP8, ~576 runs);
+  it was not found locally or on GitHub, so the design follows the user's description.
+
 ## Outputs of a campaign (all gitignored)
 
 In the campaign dir `uq/openmc_campaign_<uid>/`: `campaign.db`, `runs/`,

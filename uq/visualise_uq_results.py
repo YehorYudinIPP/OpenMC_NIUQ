@@ -13,6 +13,9 @@ Usage
     python visualise_uq_results.py --results analysis_results_openmc_uq_20250720_143025.pickle \
                                    --config uq_campaign_config_20250720_143025.pickle
 
+    # Everything from a campaign directory (incl. the variance-decomposition plot)
+    python visualise_uq_results.py --campaign-dir openmc_campaign_<uid> --output-dir my_plots
+
     # Specify a custom output directory
     python visualise_uq_results.py --results analysis_results_openmc_uq_20250720_143025.pickle \
                                    --output-dir my_plots
@@ -98,7 +101,23 @@ def _extract_param_names(config):
             yield name
 
 
-def main(results_file, config_file=None, output_dir=None):
+def campaign_files(campaign_dir):
+    """
+    ``(results_pickle, config_pickle, (pce_noise_csv, sobol_csv) or None)``
+    of a campaign directory ``openmc_campaign_<uid>/``.
+    """
+    uid = os.path.basename(os.path.normpath(campaign_dir))
+
+    def path(name):
+        p = os.path.join(campaign_dir, name)
+        return p if os.path.exists(p) else None
+
+    noise = (path(f"pce_noise_{uid}.csv"), path(f"sobol_noise_corrected_{uid}.csv"))
+    return (path(f"analysis_results_{uid}.pickle"), path(f"campaign_config_{uid}.pickle"),
+            noise if all(noise) else None)
+
+
+def main(results_file, config_file=None, output_dir=None, noise_tables=None):
     """
     Generate visualisation plots from saved UQ campaign results.
 
@@ -141,7 +160,7 @@ def main(results_file, config_file=None, output_dir=None):
     saved = visualise_results(
         results, qois, distributions,
         output_dir=output_dir, timestamp=timestamp,
-        param_specs=param_specs, config=config,
+        param_specs=param_specs, config=config, noise_tables=noise_tables,
     )
 
     print(f"\n >> Done. {len(saved)} plot(s) saved.")
@@ -153,8 +172,14 @@ if __name__ == "__main__":
         description="Standalone visualisation of OpenMC UQ campaign results",
     )
     parser.add_argument(
+        "--campaign-dir", "-d",
+        default=None,
+        help="Campaign directory (openmc_campaign_<uid>/): takes the results and "
+             "config pickles and the PCE noise tables from it.",
+    )
+    parser.add_argument(
         "--results", "-r",
-        required=True,
+        default=None,
         help="Path to the analysis results pickle file "
              "(analysis_results_openmc_uq_*.pickle)",
     )
@@ -171,4 +196,12 @@ if __name__ == "__main__":
              "Defaults to plots_openmc_uq_<timestamp>/.",
     )
     args = parser.parse_args()
-    main(args.results, config_file=args.config, output_dir=args.output_dir)
+    noise = None
+    if args.campaign_dir:
+        res, cfg, noise = campaign_files(args.campaign_dir)
+        args.results = args.results or res
+        args.config = args.config or cfg
+    if not args.results:
+        parser.error("give --results or --campaign-dir")
+    main(args.results, config_file=args.config, output_dir=args.output_dir,
+         noise_tables=noise)
