@@ -24,6 +24,7 @@ uq/                                   run everything from here (relative paths!)
   openmc_model_run_graphite_liner*.py TBM-liner variants: NOT used (see pitfalls), old tallies
   easyvvuq_openmc.py                  campaign driver (discover params → sampler → run → analyse → plots)
   parametric_model_builder.py         params-only spec overlay (uq_parameters.yaml); NOT wired into the driver
+  verification/                       standalone PCE design checks (sparse vs tensor vs regression, noise gain, pce_noise at p=2)
   visualisation.py / visualise_uq_results.py   plots + tables; re-plot from saved pickles
   geometry_visualisation.py           geometry plots (also called at campaign end)
   util/Encoder.py                     AdvancedYAMLEncoder (dot-path → YAML value, per-run seeds)
@@ -86,6 +87,12 @@ cd .. && python -m pytest -q
   sets `OMP_NUM_THREADS = omp_threads` (default cores // n_workers) for the
   OpenMC subprocesses; both are recorded in the provenance `execution`.
 - Machine: 22 cores (WSL2).
+- Windows idle-sleep timeout is 180 s (AC and DC; user keeps it): leaving
+  the laptop alone freezes WSL. Runs resume after wake, nothing is lost, only
+  the finish moves. Pushing over the user's VPN needs
+  `sudo sysctl -w net.ipv4.tcp_mtu_probing=1` (packet black hole; resets
+  with WSL).
+  > Provenance: 2026-12-16T17:21:12+01:00 · based on commit 6718c18 · source agent: Claude Code (VS Code extension), model claude-opus-5-5, session 4540bad0-64a9-45c7-a078-b168e164be54
 
 ## How the UQ plumbing works
 
@@ -316,6 +323,41 @@ inner air). All values per source neutron.
 - Bar-plot (PNG) fonts are set by `BAR_FONT`; the PDF plots are unchanged.
 - The user pointed to a stacked plot in trimax_proto (TMAP8, ~576 runs);
   it was not found locally or on GitHub, so the design follows the user's description.
+
+## Campaign 2026-12-16 (PCE p=2, 243 runs) and the choice of PCE design
+
+> Provenance: 2026-12-16T17:21:12+01:00 · based on commit 6718c18 · source agent: Claude Code (VS Code extension), model claude-opus-5-5, session 4540bad0-64a9-45c7-a078-b168e164be54
+
+- Campaign `uq/openmc_campaign_20261216_133423_9h1lcazr` (plots
+  `uq/plots_openmc_uq_20261216_133423/`, log `uq/openmc_uq_campaign_20261216_133423.log`):
+  `--uq-scheme pce --p-order 2 --n-workers 2`, same model settings as the
+  32-run campaign (wheel source, strata 0.4, 2e7 histories/run). 243 runs,
+  13:34-16:49 (~2.6 h of compute + 2 sleep pauses of 7 and 19 min), all OK.
+- PCE p=2 in EasyVVUQ = total-degree basis (21 terms: 1, 5 linear, 5 squares,
+  10 pairwise products) on a full tensor Gauss grid (3^5 nodes), quadrature
+  projection. Gives S2 for all pairs; no 3-way terms.
+- Results (noise-corrected; p=2 vs p=1): TBR 3.991e-6 (3.980e-6), param rel.
+  std 5.33 % (5.58 %), MC/run 1.10 %; tbr_local 1.787e-3, 5.29 %; heating
+  5.36 %; inner flux 5.07 %; incident/leakage 0.46 %; (n,t)-only 7.0 % vs MC
+  9.8 %; residence time resolved for the first time: 1.4 % vs MC 7.6 % (noise
+  still 84 % of its PCE variance). TBR S1: packing 0.854, density 0.142,
+  graphite 0.006. **Interactions negligible** (ST - S1 < 0.01) except (n,t)-only
+  density (0.045 vs 0.060): the response is additive, p=1 was adequate.
+  Noise share of the PCE variance 0-1 % for the main QoIs (p=1: ~3.5 %).
+  Incident flux S1(graphite) = 1.02: corrected indices are not bounded to [0, 1].
+- Design study (`uq/verification/sparse_vs_tensor.py`, `noise_gain.py`):
+  `PCESampler(sparse=True)` works (exact on degree-2 functions) but its negative
+  weights amplify MC noise: noise gain (PCE variance bias per unit run noise
+  variance) tensor 0.17, sparse Gauss p=2 (62 runs) 404, sparse Gauss p=3 2390,
+  Genz-Keister p=2 (81) 12.8, regression p=2 (42 runs) 0.92. With 1 % noise,
+  sparse Gauss p=2 gives TBR rel. std 19 +- 11 % (true 5.6 %). Sparse
+  Clenshaw-Curtis puts normal inputs at +-8.2 sigma and fails completely.
+  Use tensor quadrature for noisy runs; `regression=True` (42 runs) is the
+  cheap alternative but `pce_noise` supports quadrature weights only.
+- Library checks: `tests/test_pce_analytic.py` (Ishigami) and
+  `uq/verification/check_pce_noise_p2.py` (pce_noise on the 243-node design).
+  Open chaospy issues #420 (order > 118), #365 (high order), #445 (user model)
+  do not affect p <= 3. Env has chaospy 4.3.2 (older than the latest 4.3.x).
 
 ## Outputs of a campaign (all gitignored)
 
