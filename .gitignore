@@ -37,3 +37,4 @@ analysis_results_openmc_uq*.pickle
 openmc_uq_campaign*.log
 seed_replicates_launch*.log
 campaign_launch*.log
+campaign_p*.log
