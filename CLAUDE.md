@@ -33,10 +33,12 @@ uq/                                   run everything from here (relative paths!)
   config/model_config.yaml            base model, 5 uncertain params, per-run seeding
   config/model_config_monoblock.yaml  monoblock fill
 slurm/archer2_openmc_uq.sh            ARCHER2 1-node, QCG-PJ + Spack OpenMC
-tests/                                pytest, no OpenMC needed (233 pass in conda env openmc-env)
+tests/                                pytest, no OpenMC needed (282 pass in conda env openmc-env, ~1.5 min)
   test_tbm_tallies.py                 tally definitions + balance arithmetic (stub openmc)
   test_seeding_and_outputs.py         seeding, encoder, run table, units, labels, parameter table
   test_provenance.py                  provenance record, campaign UID uniqueness
+  test_pce_analytic.py                PCE library check: EasyVVUQ+chaospy vs exact Ishigami moments/S1/S2/ST (~35 s)
+  > Provenance: 2026-12-16T11:29:11+01:00 · based on commit 8b95666 · source agent: Claude Code (VS Code extension), model claude-opus-5-5, session 4540bad0-64a9-45c7-a078-b168e164be54
 ```
 
 ## Commands
